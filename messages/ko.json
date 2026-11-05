@@ -17,7 +17,7 @@
     "linkInvalid": "이 링크로는 로그인할 수 없습니다. 이메일 인증 중이었다면 이미 인증이 완료되었을 수 있으니 아래에서 로그인하세요. 비밀번호 재설정은 새 링크를 요청한 뒤 요청한 브라우저에서 열어 주세요."
   },
   "Sidebar": {
-    "title": "WhatsApp용 CRM 템플릿",
+    "title": "Urpio CRM",
     "primaryNav": "기본 메뉴",
     "dashboard": "대시보드",
     "inbox": "인박스",
@@ -620,12 +620,13 @@
         "details": "상세 정보",
         "activity": "활동",
         "notes": "메모",
-        "custom": "커스텀 필드",
+        "custom": "필드",
         "deals": "딜",
         "tags": "태그",
         "noTags": "태그 없음",
         "noDeals": "딜 없음",
-        "addNotePlaceholder": "메모 추가..."
+        "addNotePlaceholder": "메모 추가...",
+        "calls": "통화"
       },
       "actions": {
         "edit": "수정",
@@ -677,7 +678,14 @@
       "toastCustomFieldsFailed": "커스텀 필드를 저장하지 못했습니다",
       "toastTemplateSent": "\"{name}\" 템플릿을 보냈습니다",
       "toastTemplateFailed": "템플릿을 보내지 못했습니다: {reason}",
-      "networkError": "네트워크 오류"
+      "networkError": "네트워크 오류",
+      "callsTab": {
+        "noCalls": "아직 AI 통화가 없습니다.",
+        "noOutcome": "결과 없음",
+        "recording": "녹음",
+        "transcript": "대화 내용",
+        "loadFailed": "통화를 불러오지 못했습니다."
+      }
     },
     "importModal": {
       "title": "연락처 가져오기",
@@ -1671,7 +1679,7 @@
       "done": "완료",
       "dialogTitle": "팀원 초대",
       "networkError": "서버에 연결할 수 없습니다. 다시 시도할까요?",
-      "fallbackAccountName": "우리 wacrm 계정",
+      "fallbackAccountName": "우리 Urpio 계정",
       "dialogDesc": "일회용 초대 링크를 생성합니다. WhatsApp, Slack 등 원하는 채널로 공유하세요 — 이메일 서비스가 필요하지 않습니다.",
       "roleLabel": "역할",
       "validForLabel": "링크 유효 기간",
@@ -2231,14 +2239,14 @@
   },
   "SignupPage": {
     "passwordsMismatch": "비밀번호가 일치하지 않습니다",
-    "passwordTooShort": "비밀번호는 6자 이상이어야 합니다",
+    "passwordTooShort": "비밀번호는 8자 이상이어야 합니다",
     "checkEmailTitle": "이메일을 확인하세요",
     "checkEmailDesc": "<strong>{email}</strong>로 확인 링크를 보냈습니다. 받은 편지함에서 링크를 클릭해 계정을 인증하세요.",
     "backToSignIn": "로그인으로 돌아가기",
     "titleJoin": "계정 만들고 참여하기",
     "title": "계정 만들기",
     "descJoin": "이메일을 인증한 뒤 초대를 수락해 팀에 참여하세요.",
-    "desc": "WhatsApp용 CRM Template을 시작하세요",
+    "desc": "Urpio CRM을 시작하세요",
     "fullNameLabel": "이름",
     "fullNamePlaceholder": "홍길동",
     "emailLabel": "이메일",
@@ -2250,7 +2258,8 @@
     "creating": "계정 만드는 중...",
     "submit": "계정 만들기",
     "haveAccount": "이미 계정이 있으신가요?",
-    "signIn": "로그인"
+    "signIn": "로그인",
+    "signupFailed": "Could not create your account. Please try again."
   },
   "ForgotPasswordPage": {
     "checkEmailTitle": "이메일을 확인하세요",
@@ -2412,7 +2421,7 @@
     }
   },
   "Metadata": {
-    "description": "직접 호스팅할 수 있는 WhatsApp용 CRM 템플릿입니다."
+    "description": "Urpio의 WhatsApp CRM입니다."
   },
   "Currency": {
     "USD": "미국 달러",
@@ -2788,7 +2797,11 @@
     },
     "invitations": {
       "redeemFailed": "초대를 수락하지 못했습니다",
-      "missingToken": "초대 토큰이 없습니다"
+      "missingToken": "초대 토큰이 없습니다",
+      "signupInvalid": "Enter an email and a password of at least {min} characters",
+      "signupInviteInvalid": "This invitation is no longer valid. Ask for a new link.",
+      "signupEmailTaken": "This email already has an account. Sign in instead.",
+      "signupFailed": "Could not create your account. Please try again."
     },
     "ai": {
       "pausedRequired": "paused(불리언)는 필수입니다",
@@ -2877,7 +2890,7 @@
       "wabaIdDigits": "WhatsApp Business Account ID는 숫자만 포함해야 합니다 — Meta → WhatsApp → API Setup에서 복사하세요.",
       "pinDigits": "PIN은 정확히 6자리여야 합니다.",
       "validateFailed": "설정을 검증하지 못했습니다",
-      "numberLinkedElsewhere": "이 WhatsApp 전화번호는 이미 이 인스턴스의 다른 계정에 연결되어 있습니다. 각 전화번호는 하나의 wacrm 사용자에만 연결할 수 있습니다.",
+      "numberLinkedElsewhere": "이 WhatsApp 전화번호는 이미 이 인스턴스의 다른 계정에 연결되어 있습니다. 각 전화번호는 하나의 Urpio 사용자에만 연결할 수 있습니다.",
       "encryptFailed": "토큰을 암호화하지 못했습니다. 환경 변수의 ENCRYPTION_KEY가 유효한 64자 16진수 문자열인지 확인하세요.",
       "updateFailed": "설정을 업데이트하지 못했습니다",
       "saveFailed": "설정을 저장하지 못했습니다",

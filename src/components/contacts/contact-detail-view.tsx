@@ -41,6 +41,7 @@ import {
   LayoutTemplate,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { ContactCalls } from '@/components/contacts/contact-calls';
 import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
 import { contactHandle } from '@/lib/whatsapp/wa-identity';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
@@ -495,6 +496,12 @@ export function ContactDetailView({
                 >
                   {t('tabs.deals')}
                 </TabsTrigger>
+                <TabsTrigger
+                  value="calls"
+                  className="data-active:bg-muted data-active:text-primary text-muted-foreground"
+                >
+                  {t('tabs.calls')}
+                </TabsTrigger>
               </TabsList>
 
               {/* Details Tab */}
@@ -702,6 +709,10 @@ export function ContactDetailView({
               </TabsContent>
 
               {/* Deals Tab */}
+              <TabsContent value="calls" className="flex-1 overflow-y-auto px-4 py-3">
+                {contactId && <ContactCalls contactId={contactId} />}
+              </TabsContent>
+
               <TabsContent value="deals" className="flex-1 overflow-y-auto px-4 py-3">
                 {loadingDeals ? (
                   <div className="flex items-center justify-center py-8">

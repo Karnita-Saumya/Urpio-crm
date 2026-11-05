@@ -14,6 +14,9 @@ const tablesWithoutDomainData = new Set([
   "account_invitations",
   "member_presence",
   "pending_message_statuses",
+  // A call always has a contact, and contacts are checked. The connection is only a secret.
+  "voice_calls",
+  "voice_connections",
 ]);
 
 function accountScopedTables(): Set<string> {

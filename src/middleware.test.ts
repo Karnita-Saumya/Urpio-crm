@@ -73,6 +73,19 @@ describe("middleware — refreshed auth cookies survive redirects", () => {
     expect(res.cookies.get(ROTATED.name)?.value).toBe(ROTATED.value);
   });
 
+  it("sends /signup without an invite to /login", async () => {
+    mockUser = null;
+    const res = await middleware(new NextRequest("https://app.test/signup"));
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+
+  it("lets /signup through with an invite", async () => {
+    mockUser = null;
+    const res = await middleware(new NextRequest("https://app.test/signup?invite=abc123"));
+    expect(res.headers.get("location")).toBeNull();
+  });
+
   it("carries the rotated token when redirecting an unauth user to /login", async () => {
     mockUser = null;
     // Even on the logged-out path getUser() may emit cookie writes (e.g.
