@@ -14,7 +14,13 @@
     "noAccount": "¿No tienes una cuenta?",
     "createAccount": "Crear cuenta",
     "linkExpired": "Ese enlace expiró. Para restablecer la contraseña, usa “¿Olvidaste tu contraseña?” y pide uno nuevo; si estabas confirmando tu correo, regístrate de nuevo.",
-    "linkInvalid": "No se pudo iniciar sesión con ese enlace. Si estabas confirmando tu correo, es posible que ya esté verificado; inicia sesión abajo. Para restablecer la contraseña, pide un enlace nuevo y ábrelo en el mismo navegador desde el que lo solicitaste."
+    "linkInvalid": "No se pudo iniciar sesión con ese enlace. Si estabas confirmando tu correo, es posible que ya esté verificado; inicia sesión abajo. Para restablecer la contraseña, pide un enlace nuevo y ábrelo en el mismo navegador desde el que lo solicitaste.",
+    "continueWithUrpio": "Continuar con Urpio",
+    "orPassword": "o inicia sesión con contraseña",
+    "portalInvalid": "El enlace de inicio de sesión de Urpio no es válido. Abre el CRM de nuevo desde urpio.com/app.",
+    "portalExpired": "El enlace de inicio de sesión de Urpio ha caducado. Abre el CRM de nuevo desde urpio.com/app.",
+    "portalOtherAccount": "Tu correo ya usa otra cuenta del CRM, así que no pudimos iniciar sesión en esta. Pide ayuda a Urpio.",
+    "portalFailed": "No pudimos iniciar tu sesión desde Urpio. Inténtalo de nuevo en un minuto."
   },
   "Sidebar": {
     "title": "Urpio CRM",
@@ -42,7 +48,9 @@
     "menuProfile": "Perfil",
     "menuSettings": "Configuración",
     "menuSignOut": "Cerrar sesión",
-    "locked": "Bloqueado"
+    "locked": "Bloqueado",
+    "campaigns": "Campañas de voz",
+    "opensUrpio": "Abre la app de Urpio"
   },
   "Header": {
     "dashboard": "Panel",

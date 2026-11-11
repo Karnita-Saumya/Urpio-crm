@@ -19,6 +19,7 @@ const tablesWithoutDomainData = new Set([
   "voice_connections",
   // Plan add-ons set by the portal: settings, not data a user would lose.
   "account_features",
+  "portal_sso_nonces",
 ]);
 
 function accountScopedTables(): Set<string> {

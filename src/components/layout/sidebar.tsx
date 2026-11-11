@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import {
+  ArrowUpRight,
   Bell,
   Bot,
   Crown,
@@ -16,6 +17,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Megaphone,
   MessageSquare,
   Radio,
   Settings,
@@ -29,6 +31,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { AccountRole } from "@/lib/auth/roles";
+import { PORTAL_URL } from "@/lib/portal-url";
 
 // Per-role chip metadata used in the sidebar's account strip + the
 // Members tab roster. Keeping this near both consumers in a single
@@ -209,6 +212,15 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
 
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
+          {/* Urpio: campaigns run in the urpio.com app; keep the way back obvious. */}
+          <a
+            href={`${PORTAL_URL}/campaigns`}
+            className="mb-4 flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5 text-sm font-medium text-primary transition-colors hover:bg-primary/10 lg:py-2"
+          >
+            <Megaphone className="h-4 w-4" />
+            <span className="flex-1">{t("campaigns")}</span>
+            <ArrowUpRight aria-label={t("opensUrpio")} className="h-3.5 w-3.5" />
+          </a>
           <ul className="flex flex-col gap-1">
             {navItems.map((item) => {
               // Urpio: sections whose add-on the account doesn't have stay visible with a

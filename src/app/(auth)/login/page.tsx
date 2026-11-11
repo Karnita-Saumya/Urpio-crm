@@ -16,6 +16,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { MessageSquare, UsersRound } from "lucide-react";
+import { portalSignInUrl } from "@/lib/portal-url";
 
 // `useSearchParams` opts the component out of static prerendering
 // unless it sits under a Suspense boundary. We split the form into
@@ -40,12 +41,16 @@ function LoginPageInner() {
   // Set by /auth/callback when an emailed link (confirmation, password
   // reset) could not be turned into a session — see src/lib/auth/callback.ts.
   const linkError = searchParams.get("error");
-  const linkErrorMessage =
-    linkError === "link_expired"
-      ? t("linkExpired")
-      : linkError === "link_invalid"
-        ? t("linkInvalid")
-        : null;
+  const LINK_ERRORS: Record<string, string> = {
+    link_expired: t("linkExpired"),
+    link_invalid: t("linkInvalid"),
+    // Set by /auth/portal when a sign-in from urpio.com didn't go through.
+    portal_invalid: t("portalInvalid"),
+    portal_expired: t("portalExpired"),
+    portal_other_account: t("portalOtherAccount"),
+    portal_failed: t("portalFailed"),
+  };
+  const linkErrorMessage = linkError ? (LINK_ERRORS[linkError] ?? null) : null;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -104,6 +109,22 @@ function LoginPageInner() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {!inviteToken && (
+            <>
+              {/* Customers log in on urpio.com; this signs them in here too. */}
+              <a
+                href={portalSignInUrl()}
+                className="flex h-10 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                {t("continueWithUrpio")}
+              </a>
+              <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />
+                {t("orPassword")}
+                <span className="h-px flex-1 bg-border" />
+              </div>
+            </>
+          )}
           <form onSubmit={handleLogin} className="flex flex-col gap-4">
             {linkErrorMessage && !error && (
               <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">

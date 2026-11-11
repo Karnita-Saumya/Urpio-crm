@@ -14,7 +14,13 @@
     "noAccount": "Don't have an account?",
     "createAccount": "Create account",
     "linkExpired": "That link has expired. For a password reset, use “Forgot password?” to request a new one; if you were confirming your email, sign up again.",
-    "linkInvalid": "That link couldn’t be used to sign you in. If you were confirming your email, it may already be verified — just sign in below. For a password reset, request a new link and open it in the same browser you requested it from."
+    "linkInvalid": "That link couldn’t be used to sign you in. If you were confirming your email, it may already be verified — just sign in below. For a password reset, request a new link and open it in the same browser you requested it from.",
+    "continueWithUrpio": "Continue with Urpio",
+    "orPassword": "or sign in with a password",
+    "portalInvalid": "That sign-in link from Urpio wasn't valid. Open the CRM again from urpio.com/app.",
+    "portalExpired": "That sign-in link from Urpio has expired. Open the CRM again from urpio.com/app.",
+    "portalOtherAccount": "Your email already uses a different CRM account, so we couldn't sign you in to this one. Ask Urpio for help.",
+    "portalFailed": "We couldn't sign you in from Urpio. Please try again in a minute."
   },
   "Sidebar": {
     "title": "Urpio CRM",
@@ -42,7 +48,9 @@
     "menuProfile": "Profile",
     "menuSettings": "Settings",
     "menuSignOut": "Sign out",
-    "locked": "Locked"
+    "locked": "Locked",
+    "campaigns": "Voice campaigns",
+    "opensUrpio": "Opens the Urpio app"
   },
   "Header": {
     "dashboard": "Dashboard",

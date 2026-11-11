@@ -31,6 +31,14 @@ small so upstream merges stay easy. AGENTS.md and the README describe the base a
   Inbound messages are still stored, so nothing is lost if the add-on lapses. `features.test.ts`
   fails if a new file loads WhatsApp credentials without the check. Tests treat every account as
   having all add-ons (`src/test/addons-on.ts`).
+- **Sign-in from the portal (single sign-on).** Customers log in on urpio.com/app. Its CRM link
+  (`/app/crm/open`, `markos-projects/src/lib/crm.ts` `crmSsoUrl`) sends a one-minute, single-use pass to
+  `GET /auth/portal`, signed with the account's voice secret. The CRM checks it
+  (`src/lib/auth/portal-sso.ts`, nonces in `portal_sso_nonces`, migration 062), creates a login
+  if the email has none, joins it to the account through `redeem_invitation` (portal owner/admin →
+  admin, member → agent; never a second owner) and starts the session. The login page leads with
+  "Continue with Urpio"; password login stays as a fallback. The sidebar's "Voice campaigns" link
+  goes back to the portal. Signing out of one app doesn't sign you out of the other.
 - **Marketplace names.** The CRM never names the lead marketplaces: it says IMart, JDial and TIndia
   (keys `imart`, `jdial`, `tindia`), in the UI, code and database alike.
 
