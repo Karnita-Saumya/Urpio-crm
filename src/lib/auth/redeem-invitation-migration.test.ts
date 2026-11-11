@@ -17,6 +17,8 @@ const tablesWithoutDomainData = new Set([
   // A call always has a contact, and contacts are checked. The connection is only a secret.
   "voice_calls",
   "voice_connections",
+  // Plan add-ons set by the portal: settings, not data a user would lose.
+  "account_features",
 ]);
 
 function accountScopedTables(): Set<string> {

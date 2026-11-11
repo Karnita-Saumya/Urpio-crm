@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { featureForPath } from "@/lib/account-features";
+import { AddonLocked } from "@/components/layout/addon-locked";
 import { useTranslations } from "next-intl";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -15,8 +17,12 @@ import { BrowserNotificationsListener } from "@/components/notifications/browser
 // client components can't export Next's metadata object.
 
 function DashboardShellInner({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, account } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
+  // Urpio: a section whose add-on the account doesn't have shows a plan notice instead.
+  const missingFeature = featureForPath(pathname);
+  const blocked = Boolean(missingFeature && account && !account.features[missingFeature]);
   const t = useTranslations("DashboardShell");
 
   // Sidebar drawer state — only used on mobile. On lg+ the sidebar is
@@ -59,7 +65,11 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
           {/* Above every page: writes are being rejected and here's why.
               Renders nothing unless the account/role failed to resolve. */}
           <AccountAccessAlert />
-          {children}
+          {blocked && missingFeature ? (
+            <AddonLocked feature={missingFeature} accountName={account?.name} />
+          ) : (
+            children
+          )}
         </main>
       </div>
     </div>

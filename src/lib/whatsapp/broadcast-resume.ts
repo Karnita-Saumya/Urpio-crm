@@ -16,6 +16,7 @@
 // wizard still owns that; this makes an abandoned one recoverable.
 // ============================================================
 
+import { requireWhatsApp } from '@/lib/features';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { BroadcastError, type BroadcastPlan } from '@/lib/whatsapp/broadcast-core';
@@ -225,6 +226,7 @@ export async function planBroadcastResume(
     );
   }
 
+  await requireWhatsApp(db, accountId);
   const { data: config, error: configError } = await db
     .from('whatsapp_config')
     .select('*')

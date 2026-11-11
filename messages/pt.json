@@ -41,7 +41,8 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Perfil",
     "menuSettings": "Configurações",
-    "menuSignOut": "Sair"
+    "menuSignOut": "Sair",
+    "locked": "Bloqueado"
   },
   "Header": {
     "dashboard": "Painel",
@@ -2947,5 +2948,17 @@
       "metaApiStatus": "Erro da API da Meta: {status}",
       "syncFailed": "Falha ao sincronizar os modelos"
     }
+  },
+  "AddonLocked": {
+    "title": "Desbloqueie {addon}",
+    "price": "Complemento · ₹1,999 por mês",
+    "perkInbox": "Caixa de entrada: todas as conversas num só lugar, compartilhadas com a equipe",
+    "perkBroadcasts": "Transmissões: envie ofertas e novidades para toda a sua lista",
+    "perkAutomations": "Automações: acompanhe cada contato sem esforço",
+    "perkFlows": "Fluxos: menus guiados que respondem às perguntas comuns",
+    "perkAgents": "Agentes de IA: respondem aos clientes dia e noite",
+    "keepData": "Seus contatos e resultados de chamadas continuam como estão.",
+    "cta": "Adicionar {addon} pelo WhatsApp",
+    "askText": "Olá Urpio, por favor adicione {addon} ao meu CRM. Conta: {account}"
   }
 }

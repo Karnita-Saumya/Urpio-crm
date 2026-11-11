@@ -18,6 +18,7 @@ import {
 } from '@/lib/whatsapp/template-body'
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'
+import { requireWhatsApp } from '@/lib/features'
 
 const t = getT('LibErrors')
 
@@ -148,6 +149,8 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   }
   const sanitized = sendTarget.target
 
+  // Urpio: sending needs the WhatsApp add-on.
+  await requireWhatsApp(db, input.accountId)
   const { data: config, error: configErr } = await db
     .from('whatsapp_config')
     .select('*')

@@ -17,6 +17,7 @@ import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity'
 import { assertConversationInAccount } from '@/lib/whatsapp/conversation-scope'
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'
+import { requireWhatsApp } from '@/lib/features'
 
 const t = getT('LibErrors')
 
@@ -45,6 +46,8 @@ export async function loadAccountMetaCredentials(
   db: ReturnType<typeof supabaseAdmin>,
   accountId: string,
 ): Promise<{ phoneNumberId: string; accessToken: string }> {
+  // Urpio: every flow and AI-reply send loads credentials here, so this is the add-on gate.
+  await requireWhatsApp(db, accountId)
   const { data: config, error: configErr } = await db
     .from('whatsapp_config')
     .select('phone_number_id, access_token')

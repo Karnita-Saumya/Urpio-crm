@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { cn } from "@/lib/utils";
+import { featureForPath } from "@/lib/account-features";
 import { useAuth } from "@/hooks/use-auth";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
@@ -13,6 +14,7 @@ import {
   Crown,
   GitBranch,
   LayoutDashboard,
+  Lock,
   LogOut,
   MessageSquare,
   Radio,
@@ -209,12 +211,16 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
             {navItems.map((item) => {
+              // Urpio: sections whose add-on the account doesn't have stay visible with a
+              // lock; the page itself explains how to unlock them.
+              const feature = featureForPath(item.href);
+              const locked = Boolean(feature && account && !account.features[feature]);
               const isActive =
                 pathname === item.href ||
                 (item.href !== "/dashboard" && pathname.startsWith(item.href));
 
               const showUnreadDot =
-                item.href === "/inbox" && totalUnread > 0 && !isActive;
+                item.href === "/inbox" && totalUnread > 0 && !isActive && !locked;
 
               // Unlike the inbox dot, the notifications count stays visible
               // even while the page is active — it reflects unread state
@@ -235,8 +241,11 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
-                    <item.icon className="h-4 w-4" />
-                    <span className="flex-1">{t(item.labelKey as string)}</span>
+                    <item.icon className={cn("h-4 w-4", locked && "opacity-60")} />
+                    <span className={cn("flex-1", locked && "opacity-60")}>{t(item.labelKey as string)}</span>
+                    {locked && (
+                      <Lock aria-label={t("locked")} className="h-3.5 w-3.5 text-amber-400" />
+                    )}
                     {item.beta && (
                       <span
                         aria-label={t("beta")}

@@ -41,7 +41,8 @@
     "defaultAvatar": "아바타",
     "menuProfile": "프로필",
     "menuSettings": "설정",
-    "menuSignOut": "로그아웃"
+    "menuSignOut": "로그아웃",
+    "locked": "잠김"
   },
   "Header": {
     "dashboard": "대시보드",
@@ -2947,5 +2948,17 @@
       "metaApiStatus": "Meta API 오류: {status}",
       "syncFailed": "템플릿을 동기화하지 못했습니다"
     }
+  },
+  "AddonLocked": {
+    "title": "{addon} 잠금 해제",
+    "price": "부가 기능 · 월 ₹1,999",
+    "perkInbox": "받은편지함: 모든 고객 대화를 한곳에서 팀과 함께",
+    "perkBroadcasts": "브로드캐스트: 전체 목록에 혜택과 소식 발송",
+    "perkAutomations": "자동화: 모든 리드를 손쉽게 후속 관리",
+    "perkFlows": "플로우: 자주 묻는 질문에 답하는 안내 메뉴",
+    "perkAgents": "AI 에이전트: 밤낮으로 고객에게 응답",
+    "keepData": "연락처와 통화 결과는 그대로 유지됩니다.",
+    "cta": "WhatsApp으로 {addon} 추가",
+    "askText": "안녕하세요 Urpio, 제 CRM에 {addon}을(를) 추가해 주세요. 계정: {account}"
   }
 }

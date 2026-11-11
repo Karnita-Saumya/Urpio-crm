@@ -1,7 +1,7 @@
 # Urpio WhatsApp: fork of wacrm
 
 Urpio's WhatsApp-first CRM: one contact record fed by voice results, WhatsApp and (later)
-IndiaMART. The urpio.com portal stays the master for organizations, billing and the wallet. Fork of
+IMart. The urpio.com portal stays the master for organizations, billing and the wallet. Fork of
 `ArnasDon/wacrm` (MIT). Branch `urpio`; remote `upstream` is the original repo. Keep changes
 small so upstream merges stay easy. AGENTS.md and the README describe the base app.
 
@@ -21,6 +21,18 @@ small so upstream merges stay easy. AGENTS.md and the README describe the base a
 - **Urpio's own number.** Meta posts to the portal, which forwards each event to `/api/whatsapp/webhook`
   here (same Meta app secret). Templates the portal sends are logged through
   `POST /api/voice/outbound/<accountId>`, as `bot` messages so they don't count as replies.
+
+- **Paid add-ons per account.** `account_features` (migration 061) holds `whatsapp` and `imart`;
+  no row means basic CRM only. The portal sets them with a signed `POST /api/portal/features/<accountId>`
+  (same secret as voice results, body must carry a fresh `issued_at`). Without WhatsApp, the sidebar
+  shows Inbox, Broadcasts, Automations, Flows and AI agents with a lock, those pages show an unlock
+  page (perks, price, a WhatsApp button to Urpio), and every
+  send or WhatsApp setup change fails with 403 through `requireWhatsApp` (`src/lib/features.ts`).
+  Inbound messages are still stored, so nothing is lost if the add-on lapses. `features.test.ts`
+  fails if a new file loads WhatsApp credentials without the check. Tests treat every account as
+  having all add-ons (`src/test/addons-on.ts`).
+- **Marketplace names.** The CRM never names the lead marketplaces: it says IMart, JDial and TIndia
+  (keys `imart`, `jdial`, `tindia`), in the UI, code and database alike.
 
 ## Setting up a Supabase project
 1. Create the project in the Mumbai region on a **paid** plan (a Free project pauses when idle, and

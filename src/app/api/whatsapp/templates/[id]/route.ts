@@ -1,3 +1,4 @@
+import { requireWhatsApp } from '@/lib/features'
 import { NextResponse } from 'next/server'
 import {
   ForbiddenError,
@@ -145,6 +146,7 @@ export async function PATCH(
     }
 
     if (!isDryRun()) {
+      await requireWhatsApp(supabase, accountId)
       const { data: config, error: configError } = await supabase
         .from('whatsapp_config')
         .select('*')
@@ -274,6 +276,7 @@ export async function DELETE(
     }
 
     if (existing.meta_template_id && !isDryRun()) {
+      await requireWhatsApp(supabase, accountId)
       const { data: config, error: configError } = await supabase
         .from('whatsapp_config')
         .select('*')

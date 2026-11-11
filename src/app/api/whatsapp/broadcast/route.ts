@@ -1,3 +1,4 @@
+import { requireWhatsApp } from '@/lib/features'
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
@@ -123,6 +124,7 @@ export async function POST(request: Request) {
       )
     }
 
+    await requireWhatsApp(supabase, accountId)
     const { data: config, error: configError } = await supabase
       .from('whatsapp_config')
       .select('*')

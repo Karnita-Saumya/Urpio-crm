@@ -1,3 +1,4 @@
+import { requireWhatsApp } from '@/lib/features'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
@@ -306,6 +307,9 @@ export async function POST(request: Request) {
         )
       }
     }
+
+    // Urpio: connecting a number needs the WhatsApp add-on.
+    await requireWhatsApp(supabase, accountId)
 
     // Reject if another account has already claimed this phone_number_id.
     // wacrm is single-tenant-per-WhatsApp-number — letting two accounts

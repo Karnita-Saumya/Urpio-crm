@@ -35,6 +35,7 @@ import {
   type InteractiveMessagePayload,
 } from '@/lib/whatsapp/interactive';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
+import { FeatureDisabledError, requireWhatsApp } from '@/lib/features';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import {
   phoneVariants,
@@ -257,6 +258,16 @@ export async function sendMessageToConversation(
   const sendTarget = resolvedTarget.target;
   const hasValidPhone = resolvedTarget.isPhone;
   const sanitizedPhone = hasValidPhone ? sendTarget : '';
+
+  // Urpio: sending needs the WhatsApp add-on.
+  try {
+    await requireWhatsApp(db, accountId);
+  } catch (err) {
+    if (err instanceof FeatureDisabledError) {
+      throw new SendMessageError(err.code, err.message, err.status);
+    }
+    throw err;
+  }
 
   // WhatsApp config, account-scoped.
   const { data: config, error: configError } = await db

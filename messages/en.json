@@ -41,7 +41,8 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Profile",
     "menuSettings": "Settings",
-    "menuSignOut": "Sign out"
+    "menuSignOut": "Sign out",
+    "locked": "Locked"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -2947,5 +2948,17 @@
       "metaApiStatus": "Meta API error: {status}",
       "syncFailed": "Failed to sync templates"
     }
+  },
+  "AddonLocked": {
+    "title": "Unlock {addon}",
+    "price": "Add-on · ₹1,999 a month",
+    "perkInbox": "Inbox: every customer chat in one place, shared with your team",
+    "perkBroadcasts": "Broadcasts: send offers and updates to your whole list",
+    "perkAutomations": "Automations: follow up on every lead without lifting a finger",
+    "perkFlows": "Flows: guided menus that answer common questions",
+    "perkAgents": "AI agents: replies to customers day and night",
+    "keepData": "Your contacts and call results stay exactly as they are.",
+    "cta": "Add {addon} on WhatsApp",
+    "askText": "Hi Urpio, please add {addon} to my CRM. Account: {account}"
   }
 }

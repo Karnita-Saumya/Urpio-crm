@@ -31,13 +31,13 @@ function duration(seconds: number) {
 export function ContactCalls({ contactId }: { contactId: string }) {
   const t = useTranslations('Contacts.detailView.callsTab');
   const supabase = useMemo(() => createClient(), []);
-  const [calls, setCalls] = useState<VoiceCall[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  // Keyed by contact, so switching contacts shows the spinner without resetting state in the effect.
+  const [loaded, setLoaded] = useState<{ contactId: string; calls: VoiceCall[]; failed: boolean } | null>(null);
+  const calls = loaded?.contactId === contactId ? loaded.calls : null;
+  const failed = loaded?.contactId === contactId && loaded.failed;
 
   useEffect(() => {
     let current = true;
-    setCalls(null);
-    setFailed(false);
     supabase
       .from('voice_calls')
       .select(
@@ -47,8 +47,7 @@ export function ContactCalls({ contactId }: { contactId: string }) {
       .order('called_at', { ascending: false })
       .then(({ data, error }) => {
         if (!current) return;
-        if (error) setFailed(true);
-        setCalls((data ?? []) as VoiceCall[]);
+        setLoaded({ contactId, calls: (data ?? []) as VoiceCall[], failed: Boolean(error) });
       });
     return () => {
       current = false;

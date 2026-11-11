@@ -1,3 +1,4 @@
+import { requireWhatsApp } from '@/lib/features'
 import { NextResponse } from 'next/server'
 import {
   ForbiddenError,
@@ -142,6 +143,7 @@ export async function POST() {
     const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
     if (!limit.success) return rateLimitResponse(limit)
 
+    await requireWhatsApp(supabase, accountId)
     const { data: config, error: configError } = await supabase
       .from('whatsapp_config')
       .select('*')
