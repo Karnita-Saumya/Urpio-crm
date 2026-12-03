@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadEmbeddingsKey } from '@/lib/ai/config'
+import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { ingestDocument } from '@/lib/ai/knowledge'
 import { AiError } from '@/lib/ai/types'
 import { getT } from '@/lib/i18n/translate'
@@ -34,8 +35,11 @@ export async function POST() {
       )
     }
 
+    // The stored embeddings key is not client-readable (migration 063): the
+    // service role reads it for the caller's own account, after the admin
+    // check. Re-indexing below stays on the caller's RLS client.
     const { key: embeddingsApiKey, corrupt } = await loadEmbeddingsKey(
-      supabase,
+      supabaseAdmin(),
       accountId,
     )
     // The whole point of Reindex is usually to backfill embeddings — so

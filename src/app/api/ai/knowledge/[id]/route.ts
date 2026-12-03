@@ -6,6 +6,7 @@ import {
 } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadEmbeddingsKey } from '@/lib/ai/config'
+import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { ingestDocument, type IngestResult } from '@/lib/ai/knowledge'
 import { AiError } from '@/lib/ai/types'
 import { getT } from '@/lib/i18n/translate'
@@ -80,8 +81,12 @@ export async function PATCH(request: Request, { params }: Params) {
     if (!updated) return NextResponse.json({ error: t('common.notFound') }, { status: 404 })
 
     if (content !== undefined) {
+      // The stored embeddings key is not client-readable (migration 063):
+      // the service role reads it for the caller's own account, after the
+      // admin check and after the document was found in that account.
+      // Ingestion below stays on the caller's RLS client.
       const { key: embeddingsApiKey, corrupt } = await loadEmbeddingsKey(
-        supabase,
+        supabaseAdmin(),
         accountId,
       )
       let ingest: IngestResult

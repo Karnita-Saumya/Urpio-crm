@@ -11,6 +11,7 @@ import { embedTexts } from '@/lib/ai/embeddings'
 import { AiError, type AiProvider } from '@/lib/ai/types'
 import { normalizeOpenAiCompatibleBaseUrl } from '@/lib/ai/providers/openai-compatible'
 import { canReuseStoredAiKey } from '@/lib/ai/stored-key'
+import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { getT } from '@/lib/i18n/translate'
 
 const t = getT('Api')
@@ -30,12 +31,12 @@ export async function GET() {
   try {
     const { supabase, accountId } = await getCurrentAccount()
 
+    // The non-secret fields, through the caller's RLS client. The two
+    // encrypted keys are not client-readable (migration 063).
     const { data, error } = await supabase
       .from('ai_configs')
-      // `api_key` is selected only to derive `has_key` — it is stripped
-      // out below and never returned to the client.
       .select(
-        'provider, model, base_url, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id, api_key, embeddings_api_key',
+        'provider, model, base_url, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id',
       )
       .eq('account_id', accountId)
       .maybeSingle()
@@ -49,14 +50,29 @@ export async function GET() {
     }
 
     if (!data) return NextResponse.json({ configured: false })
-    // The keys are selected only to derive the has_* flags; neither is
-    // returned to the client.
-    const { api_key, embeddings_api_key, ...safe } = data
+
+    // Whether keys are stored. The service role reads the two encrypted
+    // columns — scoped to the caller's own account — ONLY to derive the
+    // has_* flags; neither value is ever returned to the client.
+    const { data: keys, error: keysError } = await supabaseAdmin()
+      .from('ai_configs')
+      .select('api_key, embeddings_api_key')
+      .eq('account_id', accountId)
+      .maybeSingle()
+
+    if (keysError) {
+      console.error('[ai/config GET] key presence error:', keysError)
+      return NextResponse.json(
+        { error: t('ai.loadConfigFailed') },
+        { status: 500 },
+      )
+    }
+
     return NextResponse.json({
       configured: true,
-      has_key: !!api_key,
-      has_embeddings_key: !!embeddings_api_key,
-      ...safe,
+      has_key: !!keys?.api_key,
+      has_embeddings_key: !!keys?.embeddings_api_key,
+      ...data,
     })
   } catch (err) {
     return toErrorResponse(err)
@@ -133,8 +149,11 @@ export async function POST(request: Request) {
         : ''
     const clearEmbeddingsKey = body.embeddings_api_key === null
 
-    // Reuse the stored key when the form didn't send a fresh one.
-    const { data: existing } = await supabase
+    // Reuse the stored key when the form didn't send a fresh one. The
+    // encrypted key is not client-readable (migration 063): the service role
+    // reads it, scoped to the caller's account, after the admin check above.
+    // The update / insert below stay on the caller's RLS client.
+    const { data: existing } = await supabaseAdmin()
       .from('ai_configs')
       .select('id, provider, model, base_url, api_key')
       .eq('account_id', accountId)

@@ -26,8 +26,11 @@ const CONFIG_COLUMNS =
  * (mismatched `ENCRYPTION_KEY`), so that distinct failure surfaces
  * rather than looking like "not configured".
  *
- * Works with any client: pass the RLS-scoped SSR client from a
- * dashboard route, or the service-role admin client from the webhook.
+ * Pass the SERVICE-ROLE client: the encrypted keys are not readable by
+ * signed-in clients (migration 063). Callers must run their own role and
+ * account checks first, and pass the caller's verified `accountId`; the
+ * decrypted key is for server-side use only and is never returned to a
+ * client.
  */
 export async function loadAiConfig(
   db: SupabaseClient,
@@ -94,6 +97,9 @@ export async function loadAiConfig(
  * can't be decrypted; `corrupt` distinguishes those cases so callers can
  * warn ("a key is set but unusable") rather than silently indexing
  * lexical-only and reporting success.
+ *
+ * Like `loadAiConfig`, pass the SERVICE-ROLE client (migration 063), after
+ * the caller's own role and account checks, with the verified `accountId`.
  */
 export async function loadEmbeddingsKey(
   db: SupabaseClient,
