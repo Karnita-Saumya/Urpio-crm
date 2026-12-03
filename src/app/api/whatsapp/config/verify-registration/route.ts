@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
   getSubscribedApps,
@@ -62,7 +63,9 @@ export async function GET() {
     })
   }
 
-  const { data: config } = await supabase
+  // The stored access token is not client-readable (migration 063);
+  // `accountId` is the caller's own, from their verified profile above.
+  const { data: config } = await supabaseAdmin()
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)

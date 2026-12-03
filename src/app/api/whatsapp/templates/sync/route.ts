@@ -1,4 +1,5 @@
 import { requireWhatsApp } from '@/lib/features'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { NextResponse } from 'next/server'
 import {
   ForbiddenError,
@@ -144,9 +145,13 @@ export async function POST() {
     if (!limit.success) return rateLimitResponse(limit)
 
     await requireWhatsApp(supabase, accountId)
-    const { data: config, error: configError } = await supabase
+    // The stored token is not client-readable (migration 063). requireRole
+    // ('admin') above proved the caller is an admin of `accountId`, so read it
+    // with the service role scoped to that account. Only the two columns used
+    // below.
+    const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('*')
+      .select('waba_id, access_token')
       .eq('account_id', accountId)
       .single()
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
@@ -176,22 +176,85 @@ vi.mock('@/lib/whatsapp/meta-api', async (importOriginal) => ({
   sendInteractiveList: vi.fn(async () => ({ messageId: 'wamid.list' })),
 }));
 
+// `legacy` lets a test model a stored token in the old CBC format.
+const enc = vi.hoisted(() => ({ legacy: false }));
 vi.mock('@/lib/whatsapp/encryption', () => ({
   decrypt: (v: string) => v,
   encrypt: (v: string) => v,
-  isLegacyFormat: () => false,
+  isLegacyFormat: () => enc.legacy,
+}));
+
+// The service-role client. Since migrations 063/064 it serves the account's
+// WhatsApp config, receives the message insert, re-encrypts a legacy token,
+// and (as before) pauses active flow runs. It records every call, and how many
+// times it was requested at all, so tests can prove it is never reached before
+// the ownership checks pass.
+const admin = vi.hoisted(() => ({
+  config: { id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'token' } as Record<
+    string,
+    unknown
+  > | null,
+  // Where the message insert lands — set by `sendPathDb` for each test.
+  captured: null as { message?: Record<string, unknown> } | null,
+  invocations: 0,
+  calls: [] as {
+    table: string;
+    op: string;
+    columns?: string;
+    eq: [string, unknown][];
+    row?: Record<string, unknown>;
+  }[],
 }));
 
 vi.mock('@/lib/flows/admin-client', () => ({
-  // Only used for the best-effort "pause active flow run" write.
-  supabaseAdmin: () => ({
-    from: () => ({
-      update: () => ({
-        eq: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
-      }),
-    }),
-  }),
+  supabaseAdmin: () => {
+    admin.invocations += 1;
+    return {
+      from(table: string) {
+        const call: (typeof admin.calls)[number] = { table, op: 'select', eq: [] };
+        admin.calls.push(call);
+        const b: Record<string, unknown> = {};
+        b.select = (columns?: string) => {
+          if (call.op === 'select') call.columns = columns;
+          return b;
+        };
+        b.insert = (row: Record<string, unknown>) => {
+          call.op = 'insert';
+          call.row = row;
+          if (table === 'messages' && admin.captured) admin.captured.message = row;
+          return b;
+        };
+        b.update = (row: Record<string, unknown>) => {
+          call.op = 'update';
+          call.row = row;
+          return b;
+        };
+        b.eq = (column: string, value: unknown) => {
+          call.eq.push([column, value]);
+          return b;
+        };
+        b.single = async () => {
+          if (table === 'whatsapp_config') {
+            return admin.config
+              ? { data: admin.config, error: null }
+              : { data: null, error: { message: 'no rows' } };
+          }
+          if (table === 'messages' && call.op === 'insert') {
+            return { data: { id: 'msg-1' }, error: null };
+          }
+          return { data: null, error: null };
+        };
+        // Bare await — the flow-run pause and the legacy re-encryption.
+        b.then = (resolve: (r: { data: null; error: null }) => unknown) =>
+          resolve({ data: null, error: null });
+        return b;
+      },
+    };
+  },
 }));
+
+// Every call the CALLER's client (`db`) received: table, operation, filters.
+const userCalls: { table: string; op: string; eq: [string, unknown][] }[] = [];
 
 const applyPendingMessageStatuses = vi.hoisted(() => vi.fn(async () => []));
 vi.mock('@/lib/whatsapp/message-status-sync', () => ({
@@ -216,24 +279,32 @@ function sendPathDb(
 ): SupabaseClient {
   const conversation = {
     id: 'cv-1',
-    contact,
+    // The contact belongs to the account under test unless the test says
+    // otherwise (the send core refuses a contact from another account).
+    contact: { account_id: 'acct-1', ...contact },
   };
-  const config = {
-    id: 'cfg-1',
-    phone_number_id: 'pn-1',
-    access_token: 'token',
-  };
+  // The config and the message insert are served by the service-role mock
+  // above (migrations 063/064); it writes the message into `captured`.
+  admin.captured = captured;
 
   return {
     from(table: string) {
+      const call = { table, op: 'select', eq: [] as [string, unknown][] };
+      userCalls.push(call);
       const builder: Record<string, unknown> = {
         select: () => builder,
-        eq: () => builder,
-        insert: (row: Record<string, unknown>) => {
-          if (table === 'messages') captured.message = row;
+        eq: (column: string, value: unknown) => {
+          call.eq.push([column, value]);
+          return builder;
+        },
+        insert: () => {
+          // A signed-in client can no longer insert messages (064) — this is
+          // recorded but never captured, so a regression to `db` would show.
+          call.op = 'insert';
           return builder;
         },
         update: (row: Record<string, unknown>) => {
+          call.op = 'update';
           if (table === 'conversations') captured.conversation = row;
           return builder;
         },
@@ -242,9 +313,19 @@ function sendPathDb(
           if (table === 'conversations') {
             return { data: conversation, error: null };
           }
-          if (table === 'whatsapp_config') return { data: config, error: null };
+          // Migration 063: a signed-in client can't read the stored token.
+          if (table === 'whatsapp_config') {
+            return {
+              data: null,
+              error: { message: 'permission denied for table whatsapp_config' },
+            };
+          }
+          // Migration 064: a signed-in client can't insert messages.
           if (table === 'messages') {
-            return { data: { id: 'msg-1' }, error: null };
+            return {
+              data: null,
+              error: { message: 'permission denied for table messages' },
+            };
           }
           return { data: null, error: null };
         },
@@ -528,5 +609,233 @@ describe('sendMessageToConversation — statuses that beat the insert', () => {
       'acct-1',
       'wamid.text'
     );
+  });
+});
+
+// ============================================================
+// Service-role boundaries (migrations 063 / 064).
+//
+// Authorization and ownership READS stay on the caller's client (`db`).
+// The service role is used for exactly three things, and only after the
+// conversation, its contact and the reply target are verified:
+// the config read, a legacy-token re-encryption, and the message insert.
+// ============================================================
+
+describe('sendMessageToConversation — service-role boundaries (migrations 063/064)', () => {
+  const TEXT = {
+    conversationId: 'cv-1',
+    messageType: 'text',
+    contentText: 'hi',
+  } as const satisfies SendMessageParams;
+
+  let captured: CapturedWrites;
+
+  const sendText = async () =>
+    vi.mocked((await import('@/lib/whatsapp/meta-api')).sendTextMessage);
+
+  beforeEach(async () => {
+    captured = {};
+    userCalls.length = 0;
+    admin.calls = [];
+    admin.invocations = 0;
+    admin.config = { id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'token' };
+    enc.legacy = false;
+    (await sendText()).mockClear();
+  });
+
+  it('reads the config through the service role: exact columns, the caller\'s account only', async () => {
+    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', TEXT);
+
+    expect(admin.calls.filter((c) => c.table === 'whatsapp_config')).toEqual([
+      {
+        table: 'whatsapp_config',
+        op: 'select',
+        columns: 'id, phone_number_id, access_token',
+        eq: [['account_id', 'acct-1']],
+      },
+    ]);
+    expect(userCalls.map((c) => c.table)).not.toContain('whatsapp_config');
+  });
+
+  it('inserts the message through the service role, never through the caller\'s client', async () => {
+    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', {
+      ...TEXT,
+      senderId: 'user-7',
+    });
+
+    expect(admin.calls.filter((c) => c.op === 'insert').map((c) => c.table)).toEqual([
+      'messages',
+    ]);
+    expect(userCalls.filter((c) => c.table === 'messages' && c.op === 'insert')).toEqual([]);
+    expect(captured.message).toMatchObject({
+      conversation_id: 'cv-1',
+      sender_type: 'agent',
+      status: 'sent',
+      message_id: 'wamid.text',
+      sender_id: 'user-7',
+    });
+  });
+
+  it('server-sets every field that says where the row belongs or what it claims', async () => {
+    // A JS caller could pass extra properties; none may reach the row.
+    const forged = {
+      ...TEXT,
+      senderId: 'user-7',
+      sender_type: 'customer',
+      status: 'read',
+      message_id: 'wamid.forged',
+      account_id: 'acct-evil',
+      conversation_id: 'cv-evil',
+    } as unknown as SendMessageParams;
+
+    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', forged);
+
+    expect(captured.message).toMatchObject({
+      conversation_id: 'cv-1',
+      sender_type: 'agent',
+      status: 'sent',
+      message_id: 'wamid.text', // what Meta returned, not what was passed
+      sender_id: 'user-7',
+    });
+    expect(captured.message).not.toHaveProperty('account_id');
+    expect(admin.calls.find((c) => c.table === 'whatsapp_config')?.eq).toEqual([
+      ['account_id', 'acct-1'],
+    ]);
+  });
+
+  it('reads the conversation through the caller\'s client, filtered by id AND account', async () => {
+    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', TEXT);
+
+    expect(userCalls[0]).toEqual({
+      table: 'conversations',
+      op: 'select',
+      eq: [
+        ['id', 'cv-1'],
+        ['account_id', 'acct-1'],
+      ],
+    });
+  });
+
+  it('scopes the conversation preview update by id AND account', async () => {
+    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', TEXT);
+
+    const update = userCalls.find((c) => c.table === 'conversations' && c.op === 'update');
+    expect(update?.eq).toEqual([
+      ['id', 'cv-1'],
+      ['account_id', 'acct-1'],
+    ]);
+  });
+
+  it('scopes the contact phone auto-fix by id AND account', async () => {
+    // First variant rejected as "not in allowed list", the next one accepted.
+    (await sendText()).mockRejectedValueOnce(
+      new Error('(#131030) Recipient phone number not in allowed list')
+    );
+
+    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', TEXT);
+
+    const fix = userCalls.find((c) => c.table === 'contacts' && c.op === 'update');
+    expect(fix?.eq).toEqual([
+      ['id', 'ct-1'],
+      ['account_id', 'acct-1'],
+    ]);
+  });
+
+  it('re-encrypts a legacy token through the service role, scoped by id AND account', async () => {
+    enc.legacy = true;
+
+    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', TEXT);
+
+    expect(
+      admin.calls.filter((c) => c.table === 'whatsapp_config' && c.op === 'update')
+    ).toEqual([
+      {
+        table: 'whatsapp_config',
+        op: 'update',
+        row: { access_token: 'token' },
+        eq: [
+          ['id', 'cfg-1'],
+          ['account_id', 'acct-1'],
+        ],
+      },
+    ]);
+    expect(
+      userCalls.filter((c) => c.table === 'whatsapp_config' && c.op === 'update')
+    ).toEqual([]);
+  });
+
+  describe('the service role is never reached before ownership is established', () => {
+    it('conversation not found in the caller\'s account → 404', async () => {
+      const missing = {
+        from: () => {
+          const b: Record<string, unknown> = {};
+          b.select = () => b;
+          b.eq = () => b;
+          b.single = async () => ({ data: null, error: { message: 'no rows' } });
+          return b;
+        },
+      } as unknown as SupabaseClient;
+
+      await expect(sendMessageToConversation(missing, 'acct-1', TEXT)).rejects.toMatchObject({
+        code: 'not_found',
+        status: 404,
+      });
+      expect(admin.invocations).toBe(0);
+      expect(await sendText()).not.toHaveBeenCalled();
+    });
+
+    it('the conversation\'s contact belongs to another account → 404, nothing sent', async () => {
+      await expect(
+        sendMessageToConversation(
+          sendPathDb([], captured, {
+            id: 'ct-x',
+            phone: '+15551234567',
+            account_id: 'acct-other',
+          }),
+          'acct-1',
+          TEXT
+        )
+      ).rejects.toMatchObject({ code: 'not_found', status: 404 });
+
+      expect(admin.invocations).toBe(0);
+      expect(await sendText()).not.toHaveBeenCalled();
+      expect(captured.message).toBeUndefined();
+    });
+
+    it('a reply target outside this conversation → 400, nothing sent', async () => {
+      await expect(
+        sendMessageToConversation(sendPathDb([], captured), 'acct-1', {
+          ...TEXT,
+          replyToMessageId: 'msg-from-elsewhere',
+        })
+      ).rejects.toMatchObject({ code: 'bad_request', status: 400 });
+
+      expect(admin.invocations).toBe(0);
+      expect(await sendText()).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('nothing is persisted when the send does not happen', () => {
+    it('no WhatsApp config → whatsapp_not_configured (400), Meta never called', async () => {
+      admin.config = null;
+
+      await expect(
+        sendMessageToConversation(sendPathDb([], captured), 'acct-1', TEXT)
+      ).rejects.toMatchObject({ code: 'whatsapp_not_configured', status: 400 });
+
+      expect(await sendText()).not.toHaveBeenCalled();
+      expect(admin.calls.filter((c) => c.op === 'insert')).toEqual([]);
+    });
+
+    it('Meta refuses the message → 502, and no message row is written', async () => {
+      (await sendText()).mockRejectedValueOnce(new Error('(#100) Invalid parameter'));
+
+      await expect(
+        sendMessageToConversation(sendPathDb([], captured), 'acct-1', TEXT)
+      ).rejects.toMatchObject({ code: 'meta_error', status: 502 });
+
+      expect(admin.calls.filter((c) => c.op === 'insert')).toEqual([]);
+      expect(captured.message).toBeUndefined();
+    });
   });
 });

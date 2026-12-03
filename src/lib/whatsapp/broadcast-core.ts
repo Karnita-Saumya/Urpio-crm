@@ -17,6 +17,7 @@
 // ============================================================
 
 import { requireWhatsApp } from '@/lib/features';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api';
@@ -115,7 +116,10 @@ export async function createBroadcast(
   // Config (fail fast + provides the audit trail owner already resolved
   // by the caller). Meta send needs phone_number_id + decrypted token.
   await requireWhatsApp(db, accountId);
-  const { data: config, error: configError } = await db
+  // `db` may be a signed-in client, which can no longer read the stored token
+  // (migration 063). Callers have already authorised `accountId`; read the
+  // secret with the service role, scoped to that account.
+  const { data: config, error: configError } = await supabaseAdmin()
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)

@@ -1,6 +1,7 @@
 import { requireWhatsApp } from '@/lib/features';
 import { NextResponse } from 'next/server';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
@@ -101,7 +102,11 @@ export async function POST(request: Request) {
 
     // WhatsApp config + access token. Account-scoped post-multi-user.
     await requireWhatsApp(supabase, accountId);
-    const { data: config, error: configError } = await supabase
+    // The stored token is not client-readable (migration 063). `accountId`
+    // is the caller's own (requireRole above) and the target message was
+    // verified to belong to it, so read the secret with the service role,
+    // scoped to that account.
+    const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
       .select('phone_number_id, access_token')
       .eq('account_id', accountId)

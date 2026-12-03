@@ -17,6 +17,7 @@
 // ============================================================
 
 import { requireWhatsApp } from '@/lib/features';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { BroadcastError, type BroadcastPlan } from '@/lib/whatsapp/broadcast-core';
@@ -227,7 +228,9 @@ export async function planBroadcastResume(
   }
 
   await requireWhatsApp(db, accountId);
-  const { data: config, error: configError } = await db
+  // Stored token is not client-readable (migration 063): service role, scoped
+  // to the account the caller was already authorised for.
+  const { data: config, error: configError } = await supabaseAdmin()
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)

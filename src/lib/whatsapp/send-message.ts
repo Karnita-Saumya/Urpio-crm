@@ -106,6 +106,17 @@ export interface SendMessageResult {
  * `db` may be an RLS-scoped user client (dashboard) or the service-
  * role client (public API) — every query is filtered by `accountId`
  * either way, so tenancy holds regardless of which client is passed.
+ *
+ * Every authorization / ownership READ goes through `db`, so for the
+ * dashboard RLS still applies on top of the explicit account filters.
+ * The service role is used for exactly three things, each only AFTER the
+ * conversation, contact and reply target have been verified:
+ *   1. reading the account's WhatsApp config (the stored token is not
+ *      client-readable — migration 063);
+ *   2. re-encrypting a legacy token (an agent's RLS client can't write
+ *      whatsapp_config);
+ *   3. inserting the sent message, after Meta accepted it (clients can't
+ *      write `messages` — migration 064).
  */
 /**
  * Validate the message-shape params (type, required content, caption
@@ -239,6 +250,14 @@ export async function sendMessageToConversation(
 
   const contact = conversation.contact;
 
+  // Defence in depth for EVERY caller — the public API passes the service
+  // role, where RLS can't help: the conversation's contact must belong to
+  // this same account. A mismatch can only come from inconsistent data; it
+  // is reported as "not found" and never reaches Meta.
+  if (contact && contact.account_id !== accountId) {
+    throw new SendMessageError('not_found', 'Conversation not found', 404);
+  }
+
   // A contact is addressable by phone number OR by business-scoped user
   // ID. Meta withholds the phone number for a customer who has adopted
   // a WhatsApp username, so those contacts carry only a BSUID and are
@@ -269,42 +288,10 @@ export async function sendMessageToConversation(
     throw err;
   }
 
-  // WhatsApp config, account-scoped.
-  const { data: config, error: configError } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .single();
-
-  if (configError || !config) {
-    throw new SendMessageError(
-      'whatsapp_not_configured',
-      'WhatsApp not configured. Please set up your WhatsApp integration first.',
-      400
-    );
-  }
-
-  const accessToken = decrypt(config.access_token);
-
-  // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.
-  if (isLegacyFormat(config.access_token)) {
-    void db
-      .from('whatsapp_config')
-      .update({ access_token: encrypt(accessToken) })
-      .eq('id', config.id)
-      .then(({ error }: { error: { message: string } | null }) => {
-        if (error) {
-          console.warn(
-            '[send-message] access_token GCM upgrade failed:',
-            error.message
-          );
-        }
-      });
-  }
-
   // Resolve the reply target to its Meta message_id. The parent must
   // belong to this same conversation — otherwise a caller could quote
-  // messages they can't see by guessing UUIDs.
+  // messages they can't see by guessing UUIDs. This is an ownership check,
+  // so it runs (through `db`) BEFORE any service-role access below.
   let contextMessageId: string | undefined;
   if (replyToMessageId) {
     const { data: parent, error: parentError } = await db
@@ -328,6 +315,45 @@ export async function sendMessageToConversation(
     } else {
       contextMessageId = parent.message_id;
     }
+  }
+
+  // WhatsApp config, account-scoped. The stored token is not client-
+  // readable (migration 063), so the service role reads it — scoped to the
+  // caller's verified account, only the columns used below. Every
+  // authorization and ownership check above has already passed.
+  const { data: config, error: configError } = await supabaseAdmin()
+    .from('whatsapp_config')
+    .select('id, phone_number_id, access_token')
+    .eq('account_id', accountId)
+    .single();
+
+  if (configError || !config) {
+    throw new SendMessageError(
+      'whatsapp_not_configured',
+      'WhatsApp not configured. Please set up your WhatsApp integration first.',
+      400
+    );
+  }
+
+  const accessToken = decrypt(config.access_token);
+
+  // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent. Service
+  // role: an agent's RLS client cannot write whatsapp_config. Scoped to the
+  // row AND the caller's account.
+  if (isLegacyFormat(config.access_token)) {
+    void supabaseAdmin()
+      .from('whatsapp_config')
+      .update({ access_token: encrypt(accessToken) })
+      .eq('id', config.id)
+      .eq('account_id', accountId)
+      .then(({ error }: { error: { message: string } | null }) => {
+        if (error) {
+          console.warn(
+            '[send-message] access_token GCM upgrade failed:',
+            error.message
+          );
+        }
+      });
   }
 
   // Template row — needed for the send-builder's header + button
@@ -464,7 +490,8 @@ export async function sendMessageToConversation(
     await db
       .from('contacts')
       .update({ phone: workingPhone })
-      .eq('id', contact.id);
+      .eq('id', contact.id)
+      .eq('account_id', accountId);
   }
 
   // Persist the sent message. Field names MUST match the messages
@@ -488,7 +515,15 @@ export async function sendMessageToConversation(
           )
         : (contentText ?? null);
 
-  const { data: messageRecord, error: msgError } = await db
+  //
+  // Written by the service role: clients cannot write `messages` (migration
+  // 064). The row can only land in `conversationId`, which was loaded above
+  // through `db` filtered by the caller's account. Every field that says
+  // where the row belongs or what it claims is server-set — sender_type and
+  // status are constants, message_id is the wamid Meta just returned to us,
+  // sender_id is the caller-verified user id (or null) — and nothing from
+  // the request body is spread into the row.
+  const { data: messageRecord, error: msgError } = await supabaseAdmin()
     .from('messages')
     .insert({
       conversation_id: conversationId,
@@ -533,7 +568,8 @@ export async function sendMessageToConversation(
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
-    .eq('id', conversationId);
+    .eq('id', conversationId)
+    .eq('account_id', accountId);
 
   // Pause any active Flow run for this contact — the agent stepping in
   // is the strongest "yield, human is here" signal. Best-effort.

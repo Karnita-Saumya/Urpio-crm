@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
@@ -56,10 +57,13 @@ export async function GET(
       )
     }
 
-    // Fetch and decrypt WhatsApp config
-    const { data: config, error: configError } = await supabase
+    // Fetch and decrypt WhatsApp config. The stored token is not client-
+    // readable (migration 063); `accountId` is the caller's own, resolved from
+    // their validated session above, so read it with the service role scoped
+    // to that account.
+    const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('*')
+      .select('access_token')
       .eq('account_id', accountId)
       .single()
 

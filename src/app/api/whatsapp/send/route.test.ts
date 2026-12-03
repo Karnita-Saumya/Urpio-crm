@@ -23,6 +23,21 @@ let callerRole: string = 'admin'
 let createdConversation: Record<string, unknown> | null = null
 let conversationCreatedConcurrently: Record<string, unknown> | null = null
 
+// The signed-in user `requireRole` resolves (null = no session).
+let authUser: { id: string } | null = { id: 'user-1' }
+// Tables the signed-in (RLS) client was asked about.
+const userTables: string[] = []
+// The service-role client: every call it received, and how often it was requested.
+const admin = vi.hoisted(() => ({
+  invocations: 0,
+  calls: [] as {
+    table: string
+    op: string
+    columns?: string
+    eq: [string, unknown][]
+  }[],
+}))
+
 const CONTACT = {
   id: 'contact-1',
   account_id: 'acct-1',
@@ -52,14 +67,11 @@ function makeSupabaseMock() {
           // its contact); otherwise fall back to the canned existing row.
           return { data: createdConversation ?? existingConversation, error: null }
         case 'whatsapp_config':
+          // Migration 063: a signed-in client can't read the stored token.
+          // The send core reads it with the service role (mock below).
           return {
-            data: {
-              id: 'cfg-1',
-              account_id: 'acct-1',
-              phone_number_id: 'PNID-1',
-              access_token: 'enc-token',
-            },
-            error: null,
+            data: null,
+            error: { message: 'permission denied for table whatsapp_config' },
           }
         case 'message_templates':
           return { data: null, error: null }
@@ -87,7 +99,12 @@ function makeSupabaseMock() {
             error: null,
           }
         case 'messages':
-          return { data: { id: 'msg-1' }, error: null }
+          // Migration 064: a signed-in client can't insert messages. The
+          // send core inserts with the service role (mock below).
+          return {
+            data: null,
+            error: { message: 'permission denied for table messages' },
+          }
         default:
           return { data: null, error: null }
       }
@@ -116,7 +133,9 @@ function makeSupabaseMock() {
           contact: CONTACT,
         }
       }
-      if (table === 'messages') messageInserts.push(payload)
+      // A `messages` insert through this client is denied (see insertResult)
+      // and deliberately NOT recorded in `messageInserts`: only the
+      // service-role insert counts, so a regression to this client shows.
       return b
     })
     b.single = vi.fn(terminal)
@@ -128,12 +147,16 @@ function makeSupabaseMock() {
 
   return {
     auth: {
-      getUser: vi.fn(async () => ({
-        data: { user: { id: 'user-1' } },
-        error: null,
-      })),
+      getUser: vi.fn(async () =>
+        authUser
+          ? { data: { user: authUser }, error: null }
+          : { data: { user: null }, error: { message: 'Auth session missing' } },
+      ),
     },
-    from: vi.fn((table: string) => builder(table)),
+    from: vi.fn((table: string) => {
+      userTables.push(table)
+      return builder(table)
+    }),
   }
 }
 
@@ -143,17 +166,52 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => supabaseMock),
 }))
 
+// The service-role client. It serves the account's WhatsApp config, receives
+// the message insert (into `messageInserts`, so the assertions above see the
+// row the route actually persisted), and handles the best-effort writes.
 vi.mock('@/lib/flows/admin-client', () => ({
-  supabaseAdmin: () => ({
-    from: () => {
-      const b: Record<string, unknown> = {}
-      const chain = () => b
-      for (const m of ['update', 'eq', 'select']) b[m] = vi.fn(chain)
-      b.then = (resolve: (v: unknown) => unknown) =>
-        resolve({ data: null, error: null })
-      return b
-    },
-  }),
+  supabaseAdmin: () => {
+    admin.invocations += 1
+    return {
+      from: (table: string) => {
+        const call: (typeof admin.calls)[number] = { table, op: 'select', eq: [] }
+        admin.calls.push(call)
+        const b: Record<string, unknown> = {}
+        b.select = vi.fn((columns?: string) => {
+          if (call.op === 'select') call.columns = columns
+          return b
+        })
+        b.insert = vi.fn((payload: Record<string, unknown>) => {
+          call.op = 'insert'
+          if (table === 'messages') messageInserts.push(payload)
+          return b
+        })
+        b.update = vi.fn(() => {
+          call.op = 'update'
+          return b
+        })
+        b.eq = vi.fn((column: string, value: unknown) => {
+          call.eq.push([column, value])
+          return b
+        })
+        b.single = vi.fn(async () => {
+          if (table === 'whatsapp_config') {
+            return {
+              data: { id: 'cfg-1', phone_number_id: 'PNID-1', access_token: 'enc-token' },
+              error: null,
+            }
+          }
+          if (table === 'messages' && call.op === 'insert') {
+            return { data: { id: 'msg-1' }, error: null }
+          }
+          return { data: null, error: null }
+        })
+        b.then = (resolve: (v: unknown) => unknown) =>
+          resolve({ data: null, error: null })
+        return b
+      },
+    }
+  },
 }))
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
@@ -340,5 +398,146 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
 
     expect(res.status).toBe(200)
     expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Authorization and the service-role boundary (migrations 063 / 064).
+//
+// The route keeps every authorization and ownership read on the caller's RLS
+// client. The service role is only used inside the send core — for the config
+// read and the message insert — and only after those checks pass.
+// ---------------------------------------------------------------------------
+
+describe('POST /api/whatsapp/send — authorization and service-role boundaries', () => {
+  // Tables that decide WHO may send WHAT to WHOM. The service role must never read them here.
+  const OWNERSHIP_TABLES = ['profiles', 'accounts', 'conversations', 'contacts']
+
+  beforeEach(() => {
+    conversationInserts.length = 0
+    messageInserts.length = 0
+    existingConversation = {
+      id: 'conv-existing',
+      account_id: 'acct-1',
+      contact_id: 'contact-1',
+      contact: CONTACT,
+    }
+    createdConversation = null
+    conversationCreatedConcurrently = null
+    contactRow = CONTACT
+    callerRole = 'agent'
+    authUser = { id: 'user-1' }
+    userTables.length = 0
+    admin.calls = []
+    admin.invocations = 0
+    supabaseMock = makeSupabaseMock()
+    sendTemplateMessage.mockClear()
+  })
+
+  afterEach(() => {
+    authUser = { id: 'user-1' }
+    vi.clearAllMocks()
+  })
+
+  /** Send a template into an existing conversation (the inbox path). */
+  const sendToConversation = (extra: Record<string, unknown> = {}) =>
+    postContactTemplate({ contact_id: undefined, conversation_id: 'conv-existing', ...extra })
+
+  it('answers 401 with no session — no database, Meta or service-role access at all', async () => {
+    authUser = null
+
+    const res = await sendToConversation()
+
+    expect(res.status).toBe(401)
+    expect(userTables).toEqual([])
+    expect(admin.invocations).toBe(0)
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(messageInserts).toHaveLength(0)
+  })
+
+  it('refuses a viewer with 403 without ever requesting the service role', async () => {
+    callerRole = 'viewer'
+
+    const res = await sendToConversation()
+
+    expect(res.status).toBe(403)
+    expect(admin.invocations).toBe(0)
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(messageInserts).toHaveLength(0)
+  })
+
+  it('404s a conversation outside the caller\'s account — nothing sent, service role untouched', async () => {
+    existingConversation = null // RLS + the account filter find nothing
+
+    const res = await sendToConversation({ conversation_id: 'conv-of-another-account' })
+
+    expect(res.status).toBe(404)
+    expect(admin.invocations).toBe(0)
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(messageInserts).toHaveLength(0)
+  })
+
+  it('keeps every ownership read on the caller\'s client', async () => {
+    const res = await sendToConversation()
+
+    expect(res.status).toBe(200)
+    expect(userTables).toEqual(expect.arrayContaining(['profiles', 'conversations']))
+    const adminTables = admin.calls.map((c) => c.table)
+    for (const table of OWNERSHIP_TABLES) expect(adminTables).not.toContain(table)
+  })
+
+  it('reads the WhatsApp config through the service role, for the caller\'s account only', async () => {
+    await sendToConversation()
+
+    expect(admin.calls.filter((c) => c.table === 'whatsapp_config')).toEqual([
+      {
+        table: 'whatsapp_config',
+        op: 'select',
+        columns: 'id, phone_number_id, access_token',
+        eq: [['account_id', 'acct-1']],
+      },
+    ])
+  })
+
+  it('persists the message through the service role, never through the caller\'s client', async () => {
+    await sendToConversation()
+
+    expect(messageInserts).toHaveLength(1)
+    expect(admin.calls.filter((c) => c.op === 'insert').map((c) => c.table)).toEqual(['messages'])
+  })
+
+  it('ignores client-supplied account, sender, status and message ids', async () => {
+    const res = await sendToConversation({
+      account_id: 'acct-evil',
+      sender_id: 'someone-else',
+      sender_type: 'customer',
+      status: 'read',
+      message_id: 'wamid.forged',
+    })
+
+    expect(res.status).toBe(200)
+    expect(messageInserts).toHaveLength(1)
+    expect(messageInserts[0]).toMatchObject({
+      conversation_id: 'conv-existing',
+      sender_id: 'user-1', // the verified caller
+      sender_type: 'agent',
+      status: 'sent',
+      message_id: 'wamid-1', // what Meta returned
+    })
+    expect(messageInserts[0]).not.toHaveProperty('account_id')
+    expect(admin.calls.find((c) => c.table === 'whatsapp_config')?.eq).toEqual([
+      ['account_id', 'acct-1'],
+    ])
+  })
+
+  it('contact path: creates the conversation through the caller\'s client, in the caller\'s account', async () => {
+    existingConversation = null
+
+    const res = await postContactTemplate({ account_id: 'acct-evil' })
+
+    expect(res.status).toBe(200)
+    expect(conversationInserts).toHaveLength(1)
+    expect(conversationInserts[0]).toMatchObject({ account_id: 'acct-1', user_id: 'user-1' })
+    expect(admin.calls.filter((c) => c.table === 'conversations')).toEqual([])
   })
 })

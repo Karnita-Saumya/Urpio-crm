@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 let callerRole = 'admin'
 let signedIn = true
+let callerAccountId = 'acct-1'
+
+// Another account that already holds the phone number (null = nobody does).
+let claimedByOtherAccount: Record<string, unknown> | null = null
+// Tables the signed-in (RLS) client was asked to READ (select terminals).
+let userReads: string[] = []
 
 const configInserts: Record<string, unknown>[] = []
 const configUpdates: Record<string, unknown>[] = []
@@ -14,7 +20,7 @@ const STORED_CONFIG = {
   access_token: 'enc-token',
   status: 'connected',
   registered_at: null,
-  verify_token: null,
+  verify_token: null as string | null,
 }
 
 let storedConfig: Omit<typeof STORED_CONFIG, 'registered_at'> & {
@@ -27,13 +33,19 @@ function makeSupabaseMock() {
       switch (table) {
         case 'profiles':
           return {
-            data: { account_id: 'acct-1', account_role: callerRole },
+            data: { account_id: callerAccountId, account_role: callerRole },
             error: null,
           }
         case 'accounts':
-          return { data: { id: 'acct-1', name: 'Acme' }, error: null }
+          return { data: { id: callerAccountId, name: 'Acme' }, error: null }
         case 'whatsapp_config':
-          return { data: storedConfig, error: null }
+          // Migration 063 revokes client reads of the stored token: a
+          // signed-in client gets "permission denied". The route reads the
+          // account's own config with the service role instead; if it ever
+          // went back to this client, GET would report "not connected" and
+          // a save would lose the stored verify token. (Writes — insert,
+          // update, delete — still go through this client and are unaffected.)
+          return { data: null, error: { message: 'permission denied for table whatsapp_config' } }
         default:
           return { data: null, error: null }
       }
@@ -54,8 +66,14 @@ function makeSupabaseMock() {
       if (table === 'whatsapp_config') configDeletes += 1
       return b
     })
-    b.single = vi.fn(async () => result())
-    b.maybeSingle = vi.fn(async () => result())
+    b.single = vi.fn(async () => {
+      userReads.push(table)
+      return result()
+    })
+    b.maybeSingle = vi.fn(async () => {
+      userReads.push(table)
+      return result()
+    })
     b.then = (resolve: (v: unknown) => unknown) => resolve({ data: null, error: null })
     return b
   }
@@ -78,15 +96,50 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => supabaseMock),
 }))
 
-const serviceRole = vi.hoisted(() => ({ lookups: 0 }))
+const serviceRole = vi.hoisted(() => ({
+  lookups: 0,
+  // Every service-role query the route made, in order.
+  calls: [] as {
+    table: string
+    columns: string
+    eq: [string, unknown][]
+    neq: [string, unknown][]
+  }[],
+}))
 
+// The route's own service-role client (built on @supabase/supabase-js). It
+// makes two kinds of read, told apart by whether `.neq()` was applied:
+//   - the number-claim check ("does ANOTHER account hold this number?") uses
+//     .neq('account_id', …) and gets `claimedByOtherAccount`;
+//   - the account's own config read has no .neq() and gets `storedConfig`.
 vi.mock('@supabase/supabase-js', () => ({
   createClient: vi.fn(() => ({
-    from: vi.fn(() => {
+    from: vi.fn((table: string) => {
       serviceRole.lookups += 1
+      const call = {
+        table,
+        columns: '',
+        eq: [] as [string, unknown][],
+        neq: [] as [string, unknown][],
+      }
+      serviceRole.calls.push(call)
       const b: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'neq']) b[m] = vi.fn(() => b)
-      b.maybeSingle = vi.fn(async () => ({ data: null, error: null }))
+      b.select = vi.fn((columns: string) => {
+        call.columns = columns
+        return b
+      })
+      b.eq = vi.fn((column: string, value: unknown) => {
+        call.eq.push([column, value])
+        return b
+      })
+      b.neq = vi.fn((column: string, value: unknown) => {
+        call.neq.push([column, value])
+        return b
+      })
+      b.maybeSingle = vi.fn(async () => ({
+        data: call.neq.length > 0 ? claimedByOtherAccount : storedConfig,
+        error: null,
+      }))
       return b
     }),
   })),
@@ -140,10 +193,14 @@ beforeEach(() => {
   callerRole = 'admin'
   signedIn = true
   storedConfig = null
+  callerAccountId = 'acct-1'
+  claimedByOtherAccount = null
+  userReads = []
   configInserts.length = 0
   configUpdates.length = 0
   configDeletes = 0
   serviceRole.lookups = 0
+  serviceRole.calls = []
   supabaseMock = makeSupabaseMock()
   for (const fn of Object.values(meta)) fn.mockClear()
 })
@@ -264,5 +321,138 @@ describe('GET /api/whatsapp/config', () => {
     expect(body.connected).toBe(true)
     expect(JSON.stringify(body)).not.toContain('plaintext-token')
     expect(JSON.stringify(body)).not.toContain('enc-token')
+  })
+})
+
+// ---- service-role config reads (migration 063) ----------------------------
+
+describe('GET /api/whatsapp/config: stored-token read via the service role', () => {
+  it('reads the account\'s own row with exactly the columns it needs', async () => {
+    storedConfig = STORED_CONFIG
+
+    await GET()
+
+    expect(serviceRole.calls).toEqual([
+      {
+        table: 'whatsapp_config',
+        columns: 'phone_number_id, waba_id, access_token, status',
+        eq: [['account_id', 'acct-1']],
+        neq: [],
+      },
+    ])
+  })
+
+  it('takes the account from the caller\'s profile', async () => {
+    storedConfig = STORED_CONFIG
+    callerAccountId = 'acct-2'
+
+    await GET()
+
+    expect(serviceRole.calls).toHaveLength(1)
+    expect(serviceRole.calls[0].eq).toEqual([['account_id', 'acct-2']])
+  })
+
+  it('never reads whatsapp_config through the signed-in client', async () => {
+    storedConfig = STORED_CONFIG
+
+    await GET()
+
+    expect(userReads).toContain('profiles')
+    expect(userReads).not.toContain('whatsapp_config')
+  })
+
+  it('verifies with Meta using the decrypted token', async () => {
+    storedConfig = STORED_CONFIG
+
+    await GET()
+
+    expect(meta.verifyPhoneNumber).toHaveBeenCalledWith({
+      phoneNumberId: '111222333',
+      accessToken: 'plaintext-token',
+    })
+  })
+
+  it('reports "not connected" without calling Meta when the account has no config', async () => {
+    storedConfig = null
+
+    const res = await GET()
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body).toMatchObject({ connected: false, reason: 'no_config' })
+    expect(meta.verifyPhoneNumber).not.toHaveBeenCalled()
+  })
+
+  it('answers 401 for an unauthenticated caller without touching the service role', async () => {
+    signedIn = false
+    storedConfig = STORED_CONFIG
+
+    const res = await GET()
+
+    expect(res.status).toBe(401)
+    expect(serviceRole.lookups).toBe(0)
+    expect(meta.verifyPhoneNumber).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/whatsapp/config: service-role reads', () => {
+  it('makes exactly two service-role reads: the number-claim check, then the account\'s own row', async () => {
+    const res = await saveConfig()
+
+    expect(res.status).toBe(200)
+    expect(serviceRole.calls).toEqual([
+      {
+        // Is this number already held by ANOTHER account? (cross-account by design)
+        table: 'whatsapp_config',
+        columns: 'account_id',
+        eq: [['phone_number_id', '111222333']],
+        neq: [['account_id', 'acct-1']],
+      },
+      {
+        // The account's own row: needed for the stored verify token.
+        table: 'whatsapp_config',
+        columns: 'id, registered_at, phone_number_id, verify_token',
+        eq: [['account_id', 'acct-1']],
+        neq: [],
+      },
+    ])
+  })
+
+  it('scopes both reads and the write to the caller\'s account', async () => {
+    callerAccountId = 'acct-2'
+
+    await saveConfig()
+
+    expect(serviceRole.calls[0].neq).toEqual([['account_id', 'acct-2']])
+    expect(serviceRole.calls[1].eq).toEqual([['account_id', 'acct-2']])
+    expect(configInserts[0]).toMatchObject({ account_id: 'acct-2' })
+  })
+
+  it('never reads whatsapp_config through the signed-in client, though the write still uses it', async () => {
+    await saveConfig()
+
+    expect(userReads).not.toContain('whatsapp_config')
+    expect(configInserts).toHaveLength(1)
+  })
+
+  it('keeps the stored verify token when the form leaves it blank', async () => {
+    storedConfig = { ...STORED_CONFIG, verify_token: 'enc-existing-verify' }
+
+    await saveConfig({ pin: undefined })
+
+    expect(configUpdates).toHaveLength(1)
+    expect(configUpdates[0]).toMatchObject({ verify_token: 'enc-existing-verify' })
+  })
+
+  it('refuses with 409 when another account already holds the number, reading nothing further', async () => {
+    claimedByOtherAccount = { account_id: 'acct-other' }
+
+    const res = await saveConfig()
+
+    expect(res.status).toBe(409)
+    expect(serviceRole.calls).toHaveLength(1)
+    expect(metaCallCount()).toBe(0)
+    expect(configInserts).toHaveLength(0)
+    expect(configUpdates).toHaveLength(0)
   })
 })

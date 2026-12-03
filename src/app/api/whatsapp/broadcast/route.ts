@@ -1,6 +1,7 @@
 import { requireWhatsApp } from '@/lib/features'
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
@@ -125,7 +126,10 @@ export async function POST(request: Request) {
     }
 
     await requireWhatsApp(supabase, accountId)
-    const { data: config, error: configError } = await supabase
+    // The stored access token is not readable by signed-in clients (migration
+    // 063). requireRole('agent') above already proved the caller belongs to
+    // `accountId`, so read it with the service role, scoped to that account.
+    const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
       .select('*')
       .eq('account_id', accountId)

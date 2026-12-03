@@ -6,6 +6,16 @@ const h = vi.hoisted(() => ({
   downloadContentType: 'image/jpeg',
   metaMimeType: 'image/jpeg',
   rateLimitOk: true,
+  // What the service-role config read returns (null = no config row).
+  adminConfig: { access_token: 'enc-token' } as { access_token: string } | null,
+  // Every service-role query the route made, and how many times it asked
+  // for the admin client at all.
+  adminCalls: [] as { table: string; columns: string; eq: [string, unknown][] }[],
+  adminInvocations: 0,
+  // Tables the signed-in (RLS) client was asked about.
+  userTables: [] as string[],
+  // The access token the route handed to Meta.
+  metaToken: null as string | null,
 }))
 
 vi.mock('next/server', () => ({
@@ -24,20 +34,52 @@ vi.mock('@/lib/supabase/server', () => ({
       getUser: async () => ({ data: { user: h.user }, error: null }),
     },
     from(table: string) {
+      h.userTables.push(table)
       const chain = {
         select: () => chain,
         eq: () => chain,
         maybeSingle: async () => ({
           data: table === 'profiles' && h.accountId ? { account_id: h.accountId } : null,
         }),
+        // Migration 063 revokes client reads of the stored token, so a
+        // signed-in client gets "permission denied" for whatsapp_config.
+        // If the route ever went back to this client it would 400 here.
         single: async () => ({
-          data: table === 'whatsapp_config' ? { access_token: 'enc-token' } : null,
-          error: null,
+          data: null,
+          error: { message: 'permission denied for table whatsapp_config' },
         }),
       }
       return chain
     },
   }),
+}))
+
+// The service-role client: records exactly what the route asks it for.
+vi.mock('@/lib/flows/admin-client', () => ({
+  supabaseAdmin: () => {
+    h.adminInvocations += 1
+    return {
+      from(table: string) {
+        const call = { table, columns: '', eq: [] as [string, unknown][] }
+        h.adminCalls.push(call)
+        const chain = {
+          select: (columns: string) => {
+            call.columns = columns
+            return chain
+          },
+          eq: (column: string, value: unknown) => {
+            call.eq.push([column, value])
+            return chain
+          },
+          single: async () =>
+            h.adminConfig
+              ? { data: h.adminConfig, error: null }
+              : { data: null, error: { message: 'no rows' } },
+        }
+        return chain
+      },
+    }
+  },
 }))
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
@@ -51,11 +93,14 @@ vi.mock('@/lib/rate-limit', () => ({
 }))
 
 vi.mock('@/lib/whatsapp/meta-api', () => ({
-  getMediaUrl: async () => ({
-    url: 'https://lookaside.example/media',
-    mimeType: h.metaMimeType,
-    fileSize: 3,
-  }),
+  getMediaUrl: async ({ accessToken }: { accessToken: string }) => {
+    h.metaToken = accessToken
+    return {
+      url: 'https://lookaside.example/media',
+      mimeType: h.metaMimeType,
+      fileSize: 3,
+    }
+  },
   downloadMedia: async () => ({
     buffer: Buffer.from('abc'),
     contentType: h.downloadContentType,
@@ -76,6 +121,11 @@ beforeEach(() => {
   h.downloadContentType = 'image/jpeg'
   h.metaMimeType = 'image/jpeg'
   h.rateLimitOk = true
+  h.adminConfig = { access_token: 'enc-token' }
+  h.adminCalls = []
+  h.adminInvocations = 0
+  h.userTables = []
+  h.metaToken = null
 })
 
 describe('GET /api/whatsapp/media/[mediaId]', () => {
@@ -129,5 +179,68 @@ describe('GET /api/whatsapp/media/[mediaId]', () => {
     h.accountId = null
     const res = await call()
     expect(res.status).toBe(403)
+  })
+
+  // ---- service-role config read (migration 063) -------------------------
+
+  describe('stored-token read via the service role', () => {
+    it('reads only the access token, scoped to the caller\'s own account', async () => {
+      const res = await call()
+      expect(res.status).toBe(200)
+      expect(h.adminCalls).toEqual([
+        { table: 'whatsapp_config', columns: 'access_token', eq: [['account_id', 'acc-1']] },
+      ])
+    })
+
+    it('takes the account from the caller\'s profile, so another account gets its own config', async () => {
+      h.accountId = 'acc-2'
+      await call()
+      expect(h.adminCalls).toHaveLength(1)
+      expect(h.adminCalls[0].eq).toEqual([['account_id', 'acc-2']])
+    })
+
+    it('never asks the signed-in (RLS) client for whatsapp_config', async () => {
+      await call()
+      expect(h.userTables).toEqual(['profiles'])
+    })
+
+    it('decrypts the stored token and hands it to Meta', async () => {
+      await call()
+      expect(h.metaToken).toBe('plain-enc-token')
+    })
+
+    it('answers 400 when the account has no WhatsApp config', async () => {
+      h.adminConfig = null
+      const res = await call()
+      expect(res.status).toBe(400)
+      expect(h.metaToken).toBeNull()
+    })
+  })
+
+  describe('the admin client is never reached without authorization', () => {
+    it('unauthenticated request', async () => {
+      h.user = null
+      const res = await call()
+      expect(res.status).toBe(401)
+      expect(h.adminInvocations).toBe(0)
+      expect(h.adminCalls).toEqual([])
+      expect(h.userTables).toEqual([])
+    })
+
+    it('rate-limited request', async () => {
+      h.rateLimitOk = false
+      const res = await call()
+      expect(res.status).toBe(429)
+      expect(h.adminInvocations).toBe(0)
+    })
+
+    it('authenticated user with no linked profile/account', async () => {
+      h.accountId = null
+      const res = await call()
+      expect(res.status).toBe(403)
+      expect(h.adminInvocations).toBe(0)
+      expect(h.adminCalls).toEqual([])
+      expect(h.metaToken).toBeNull()
+    })
   })
 })

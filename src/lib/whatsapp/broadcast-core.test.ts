@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   createBroadcast,
@@ -14,6 +14,55 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
 vi.mock('@/lib/api/v1/contacts', () => ({
   findOrCreateContact: vi.fn(async () => ({ id: 'c1' })),
 }));
+
+// The service-role client. Migration 063 stops signed-in clients reading the
+// stored WhatsApp token, so createBroadcast reads it with the service role,
+// scoped to the account. This mock records exactly what it is asked for, and
+// how many times the admin client was requested at all.
+const admin = vi.hoisted(() => ({
+  // What the service role serves for whatsapp_config (null = no row).
+  config: null as Record<string, unknown> | null,
+  invocations: 0,
+  calls: [] as { table: string; columns: string; eq: [string, unknown][] }[],
+  // Tables the signed-in (RLS) client passed to createBroadcast was asked about.
+  userTables: [] as string[],
+}));
+
+vi.mock('@/lib/flows/admin-client', () => ({
+  supabaseAdmin: () => {
+    admin.invocations += 1;
+    return {
+      from(table: string) {
+        const call = { table, columns: '', eq: [] as [string, unknown][] };
+        admin.calls.push(call);
+        const chain = {
+          select: (columns: string) => {
+            call.columns = columns;
+            return chain;
+          },
+          eq: (column: string, value: unknown) => {
+            call.eq.push([column, value]);
+            return chain;
+          },
+          single: () =>
+            Promise.resolve(
+              admin.config
+                ? { data: admin.config, error: null }
+                : { data: null, error: { message: 'no rows' } }
+            ),
+        };
+        return chain;
+      },
+    };
+  },
+}));
+
+beforeEach(() => {
+  admin.config = { phone_number_id: 'pn-1', access_token: 'enc' };
+  admin.invocations = 0;
+  admin.calls = [];
+  admin.userTables = [];
+});
 
 // These assertions all fire in the pure validation prologue, before
 // any Supabase call — a bare stub is enough.
@@ -60,14 +109,18 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
   };
   const database = {
     from(table: string) {
+      admin.userTables.push(table);
       if (table === 'whatsapp_config') {
+        // A signed-in client gets "permission denied" for the stored token
+        // (migration 063). If createBroadcast ever went back to this client,
+        // every case below would fail with whatsapp_not_configured.
         return {
           select: () => ({
             eq: () => ({
               single: () =>
                 Promise.resolve({
-                  data: { phone_number_id: 'pn-1', access_token: 'enc' },
-                  error: null,
+                  data: null,
+                  error: { message: 'permission denied for table whatsapp_config' },
                 }),
             }),
           }),
@@ -216,6 +269,90 @@ describe('createBroadcast atomicity (#370)', () => {
     // there is no separate parent insert that could survive as an orphan.
     expect(calls.rpc).toHaveLength(1);
     expect(calls.usedDirectInsert).toBe(0);
+  });
+});
+
+// ============================================================
+// Stored-token read via the service role (migration 063).
+//
+// NOTE on columns: createBroadcast currently selects '*' from whatsapp_config
+// and uses only phone_number_id + access_token. These tests deliberately pin
+// the table and the account scope, not the column list, so they don't bless
+// the broad select; narrowing it is a separate production change.
+// ============================================================
+
+describe('createBroadcast: stored-token read via the service role', () => {
+  const request = { templateName: 'promo', recipients: [{ to: '+14155550123' }] };
+  const rpcOk = {
+    data: [{ broadcast_id: 'b-1', recipient_id: 'r-1', contact_id: 'c1' }],
+    error: null,
+  };
+
+  it('reads whatsapp_config once, through the service role, scoped to the account', async () => {
+    const { db } = makeDb(rpcOk);
+
+    await createBroadcast(db, 'acc', 'user', request);
+
+    expect(admin.calls).toHaveLength(1);
+    expect(admin.calls[0].table).toBe('whatsapp_config');
+    expect(admin.calls[0].eq).toEqual([['account_id', 'acc']]);
+  });
+
+  it('scopes the read to whichever account the caller was authorised for', async () => {
+    const { db } = makeDb(rpcOk);
+
+    await createBroadcast(db, 'acc-2', 'user', request);
+
+    expect(admin.calls).toHaveLength(1);
+    expect(admin.calls[0].eq).toEqual([['account_id', 'acc-2']]);
+  });
+
+  it('never asks the signed-in client for whatsapp_config', async () => {
+    const { db } = makeDb(rpcOk);
+
+    await createBroadcast(db, 'acc', 'user', request);
+
+    expect(admin.userTables).not.toContain('whatsapp_config');
+    expect(admin.userTables).toContain('message_templates');
+  });
+
+  it('puts the decrypted token and the phone number id into the plan', async () => {
+    const { db } = makeDb(rpcOk);
+
+    const plan = await createBroadcast(db, 'acc', 'user', request);
+
+    expect(plan.accessToken).toBe('plain-access-token');
+    expect(plan.phoneNumberId).toBe('pn-1');
+  });
+
+  it('throws whatsapp_not_configured (400) and persists nothing when the account has no config', async () => {
+    admin.config = null;
+    const { db, calls } = makeDb(rpcOk);
+
+    await expect(createBroadcast(db, 'acc', 'user', request)).rejects.toMatchObject({
+      code: 'whatsapp_not_configured',
+      status: 400,
+    });
+    expect(calls.rpc).toHaveLength(0);
+    expect(calls.usedDirectInsert).toBe(0);
+  });
+
+  it('never reaches the service role when the request fails validation first', async () => {
+    await expect(
+      createBroadcast({} as SupabaseClient, 'acc', 'user', {
+        templateName: '',
+        recipients: [{ to: '+14155550123' }],
+      })
+    ).rejects.toMatchObject({ code: 'bad_request', status: 400 });
+    await expect(
+      createBroadcast({} as SupabaseClient, 'acc', 'user', {
+        templateName: 'promo',
+        recipients: [],
+      })
+    ).rejects.toBeInstanceOf(BroadcastError);
+
+    expect(admin.invocations).toBe(0);
+    expect(admin.calls).toEqual([]);
   });
 });
 

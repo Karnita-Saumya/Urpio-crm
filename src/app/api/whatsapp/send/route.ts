@@ -27,8 +27,7 @@ const t = getT('Api')
 // dashboard's internal `{ error }` shape.
 export async function POST(request: Request) {
   try {
-    // Requires the 'agent' role, matching both `canSendMessages` and the
-    // `messages_modify` RLS policy (migration 017).
+    // Requires the 'agent' role, matching `canSendMessages`.
     //
     // Resolving `account_id` off the profile — which any 'viewer' has —
     // was previously the only gate. RLS did block the message INSERT, but
@@ -36,6 +35,11 @@ export async function POST(request: Request) {
     // still delivered a real WhatsApp message to the customer and merely
     // failed to record it (surfacing as "sent to Meta but failed to save
     // to DB"). RLS can't un-send that, so the role check belongs here.
+    //
+    // Since migration 064 clients cannot write `messages` at all: the send
+    // core persists the message with the service role, so THIS role check
+    // (plus the account-scoped conversation/contact checks below, which run
+    // on the caller's RLS client) is what authorizes the write.
     const { supabase, accountId, userId } = await requireRole('agent')
 
     // Per-user rate limit. Bucket key is scoped to this route so

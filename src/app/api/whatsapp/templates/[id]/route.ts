@@ -1,4 +1,5 @@
 import { requireWhatsApp } from '@/lib/features'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { NextResponse } from 'next/server'
 import {
   ForbiddenError,
@@ -147,9 +148,13 @@ export async function PATCH(
 
     if (!isDryRun()) {
       await requireWhatsApp(supabase, accountId)
-      const { data: config, error: configError } = await supabase
+      // The stored token is not client-readable (migration 063). requireRole
+      // ('admin') proved the caller administers `accountId` and the template
+      // was looked up inside it above, so read the secret with the service
+      // role scoped to that account. Only the column used below.
+      const { data: config, error: configError } = await supabaseAdmin()
         .from('whatsapp_config')
-        .select('*')
+        .select('access_token')
         .eq('account_id', accountId)
         .single()
       if (configError || !config) {
@@ -277,9 +282,13 @@ export async function DELETE(
 
     if (existing.meta_template_id && !isDryRun()) {
       await requireWhatsApp(supabase, accountId)
-      const { data: config, error: configError } = await supabase
+      // The stored token is not client-readable (migration 063). requireRole
+      // ('admin') proved the caller administers `accountId` and the template
+      // was looked up inside it above, so read the secret with the service
+      // role scoped to that account. Only the two columns used below.
+      const { data: config, error: configError } = await supabaseAdmin()
         .from('whatsapp_config')
-        .select('*')
+        .select('waba_id, access_token')
         .eq('account_id', accountId)
         .single()
       if (configError || !config || !config.waba_id) {

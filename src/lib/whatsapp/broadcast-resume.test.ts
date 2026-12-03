@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { BroadcastError } from './broadcast-core';
@@ -13,6 +13,54 @@ import {
 vi.mock('@/lib/whatsapp/encryption', () => ({
   decrypt: (v: string) => `decrypted:${v}`,
 }));
+
+// The service-role client. Migration 063 stops signed-in clients reading the
+// stored WhatsApp token, so planBroadcastResume reads it with the service role,
+// scoped to the account. This mock records exactly what it is asked for, and
+// how many times the admin client was requested at all.
+const admin = vi.hoisted(() => ({
+  // What the service role serves for whatsapp_config (null = no row). Set by
+  // `planDb` from each fixture's `config`.
+  config: null as Record<string, unknown> | null,
+  invocations: 0,
+  calls: [] as { table: string; columns: string; eq: [string, unknown][] }[],
+  // Tables the signed-in (RLS) client passed to planBroadcastResume was asked about.
+  userTables: [] as string[],
+}));
+
+vi.mock('@/lib/flows/admin-client', () => ({
+  supabaseAdmin: () => {
+    admin.invocations += 1;
+    return {
+      from(table: string) {
+        const call = { table, columns: '', eq: [] as [string, unknown][] };
+        admin.calls.push(call);
+        const chain = {
+          select: (columns: string) => {
+            call.columns = columns;
+            return chain;
+          },
+          eq: (column: string, value: unknown) => {
+            call.eq.push([column, value]);
+            return chain;
+          },
+          single: async () =>
+            admin.config
+              ? { data: admin.config, error: null }
+              : { data: null, error: { message: 'no rows' } },
+        };
+        return chain;
+      },
+    };
+  },
+}));
+
+beforeEach(() => {
+  admin.config = null;
+  admin.invocations = 0;
+  admin.calls = [];
+  admin.userTables = [];
+});
 
 // ============================================================
 // Claim / release — the mutex that stops a double-send.
@@ -142,8 +190,13 @@ interface PlanWrites {
 }
 
 function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
+  // The stored token is read with the service role, not through this
+  // signed-in client (migration 063) — so the fixture's `config` is what the
+  // admin mock serves. Every existing fixture keeps working unchanged.
+  admin.config = fx.config === undefined ? null : fx.config;
   return {
     from(table: string) {
+      admin.userTables.push(table);
       let range: [number, number] | null = null;
       const b: Record<string, unknown> = {
         select: () => b,
@@ -170,9 +223,13 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
           data: fx.broadcast === undefined ? null : fx.broadcast,
           error: null,
         }),
+        // Only the stored-token lookup uses .single(). A signed-in client gets
+        // "permission denied" for it (migration 063); if planBroadcastResume
+        // ever went back to this client, every planning case would fail with
+        // whatsapp_not_configured.
         single: async () => ({
-          data: fx.config === undefined ? null : fx.config,
-          error: null,
+          data: null,
+          error: { message: 'permission denied for table whatsapp_config' },
         }),
         then: (
           resolve: (r: { data: unknown[]; count?: number; error: null }) => unknown,
@@ -513,5 +570,75 @@ describe('planBroadcastResume', () => {
       'pending',
     );
     expect(plan.templateRow?.language).toBe('en');
+  });
+});
+
+// ============================================================
+// Stored-token read via the service role (migration 063).
+//
+// NOTE on columns: planBroadcastResume currently selects '*' from
+// whatsapp_config and uses only phone_number_id + access_token. These tests
+// deliberately pin the table and the account scope, not the column list, so
+// they don't bless the broad select; narrowing it is a separate production
+// change.
+// ============================================================
+
+describe('planBroadcastResume: stored-token read via the service role', () => {
+  const fixture = (overrides: Partial<PlanFixture> = {}): PlanFixture => ({
+    broadcast: BROADCAST,
+    config: CONFIG,
+    recipients: [recipient('r1', '+15551234567')],
+    ...overrides,
+  });
+
+  it('reads whatsapp_config once, through the service role, scoped to the account', async () => {
+    await planBroadcastResume(planDb(fixture()), 'acct-1', 'bc-1', 'pending');
+
+    expect(admin.calls).toHaveLength(1);
+    expect(admin.calls[0].table).toBe('whatsapp_config');
+    expect(admin.calls[0].eq).toEqual([['account_id', 'acct-1']]);
+  });
+
+  it('scopes the read to whichever account the caller was authorised for', async () => {
+    await planBroadcastResume(planDb(fixture()), 'acct-9', 'bc-1', 'pending');
+
+    expect(admin.calls).toHaveLength(1);
+    expect(admin.calls[0].eq).toEqual([['account_id', 'acct-9']]);
+  });
+
+  it('never asks the signed-in client for whatsapp_config', async () => {
+    await planBroadcastResume(planDb(fixture()), 'acct-1', 'bc-1', 'pending');
+
+    expect(admin.userTables).not.toContain('whatsapp_config');
+    expect(admin.userTables).toContain('broadcast_recipients');
+  });
+
+  it('puts the decrypted token and the phone number id into the plan', async () => {
+    const { plan } = await planBroadcastResume(planDb(fixture()), 'acct-1', 'bc-1', 'pending');
+
+    expect(plan.accessToken).toBe('decrypted:tok');
+    expect(plan.phoneNumberId).toBe('pn-1');
+  });
+
+  it('throws whatsapp_not_configured (400) when the account has no config', async () => {
+    await expect(
+      planBroadcastResume(planDb(fixture({ config: null })), 'acct-1', 'bc-1', 'pending'),
+    ).rejects.toMatchObject({ code: 'whatsapp_not_configured', status: 400 });
+  });
+
+  it('never reaches the service role for a broadcast that is not on this account', async () => {
+    await expect(
+      planBroadcastResume(planDb({ broadcast: null, config: CONFIG }), 'acct-1', 'bc-1', 'pending'),
+    ).rejects.toMatchObject({ status: 404 });
+
+    expect(admin.invocations).toBe(0);
+  });
+
+  it('never reaches the service role when there is nothing outstanding to send', async () => {
+    await expect(
+      planBroadcastResume(planDb(fixture({ recipients: [] })), 'acct-1', 'bc-1', 'failed'),
+    ).rejects.toBeInstanceOf(BroadcastError);
+
+    expect(admin.invocations).toBe(0);
   });
 });
