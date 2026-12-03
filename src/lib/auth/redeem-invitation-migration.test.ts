@@ -20,6 +20,12 @@ const tablesWithoutDomainData = new Set([
   // Plan add-ons set by the portal: settings, not data a user would lose.
   "account_features",
   "portal_sso_nonces",
+  // Per-user FCM device registrations: re-creatable delivery credentials, not data a user
+  // would lose. Like member_presence they are keyed by (user_id, account_id). A trigger on
+  // profiles (migration 066) deletes a user's devices whenever their account changes, so
+  // redeem_invitation neither needs to check them nor move them. They must never be
+  // transferred between users or accounts.
+  "push_devices",
 ]);
 
 function accountScopedTables(): Set<string> {

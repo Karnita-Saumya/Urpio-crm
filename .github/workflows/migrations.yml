@@ -69,3 +69,9 @@ jobs:
       # just the absence of an error.
       - name: Verify the resulting schema
         run: supabase db query --local --file supabase/ci/verify-schema.sql
+
+      # The security boundaries migrations 063/064 establish: secret columns
+      # unreadable by anon/authenticated, safe columns still readable,
+      # messages writable by the server only. Catalog-level, no data.
+      - name: Verify the security boundaries
+        run: supabase db query --local --file supabase/ci/verify-security.sql
