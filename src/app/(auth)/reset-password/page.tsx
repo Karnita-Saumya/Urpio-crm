@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { createClient } from "@/lib/supabase/client";
+import { updatePasswordAndRevokeOtherSessions } from "@/lib/auth/password-update";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,11 +71,14 @@ export default function ResetPasswordPage() {
     }
 
     setSaving(true);
-    const { error } = await supabase.auth.updateUser({ password });
+    // Sets the password, then signs out every OTHER session (a stolen or
+    // forgotten one must not outlive the reset). The current session is kept,
+    // so the user can carry on from the "done" screen.
+    const result = await updatePasswordAndRevokeOtherSessions(supabase.auth, password);
     setSaving(false);
 
-    if (error) {
-      setError(error.message);
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
     setStatus("done");
