@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { extractBearerToken } from '@/lib/supabase/bearer'
 
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
@@ -87,8 +88,16 @@ export async function middleware(request: NextRequest) {
     return withRefreshedCookies(NextResponse.redirect(url))
   }
 
-  // API routes that need auth (not webhooks)
-  if (!user && request.nextUrl.pathname.startsWith('/api/whatsapp/') &&
+  // API routes that need auth (not webhooks).
+  //
+  // A request carrying `Authorization: Bearer …` (the mobile app) has no
+  // cookie session, so `user` is null here by design. We let it through
+  // WITHOUT trusting it: every route resolves its caller through
+  // createClient() → auth.getUser(token), which asks the Supabase Auth
+  // server to validate the token, and answers 401 itself if it's bad.
+  // This check is only a cheap early bounce for anonymous traffic.
+  const hasBearer = extractBearerToken(request.headers.get('authorization')) !== null
+  if (!user && !hasBearer && request.nextUrl.pathname.startsWith('/api/whatsapp/') &&
       !request.nextUrl.pathname.includes('/webhook')) {
     return withRefreshedCookies(
       NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

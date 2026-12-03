@@ -151,3 +151,112 @@ describe("middleware — every dashboard route requires a session", () => {
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
   });
 });
+
+describe("middleware — /api/whatsapp/* auth gate and Bearer requests", () => {
+  // The mobile app has no cookie session: it sends `Authorization: Bearer <jwt>`.
+  // The middleware must not bounce those, but it must NOT trust them either —
+  // every route validates the token itself (createClient() → auth.getUser(token)).
+  // So "passes through" below means "reaches the route", never "is authenticated".
+  const WHATSAPP_ROUTES = [
+    "/api/whatsapp/send",
+    "/api/whatsapp/react",
+    "/api/whatsapp/media/1234567890",
+    "/api/whatsapp/config",
+    "/api/whatsapp/health",
+    "/api/whatsapp/templates/sync",
+    "/api/whatsapp/broadcast",
+  ];
+
+  const call = (path: string, authorization?: string) =>
+    middleware(
+      new NextRequest(`https://app.test${path}`, {
+        headers: authorization === undefined ? {} : { authorization },
+      }),
+    );
+
+  /** NextResponse.next(): no redirect, no short-circuit, carries the pass-through marker. */
+  function expectPassedThrough(res: Response) {
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+    expect(res.headers.get("location")).toBeNull();
+  }
+
+  it.each(WHATSAPP_ROUTES)("answers 401 to an anonymous request to %s", async (route) => {
+    mockUser = null;
+
+    const res = await call(route);
+
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "Unauthorized" });
+  });
+
+  it("lets a signed-in cookie user through, as before", async () => {
+    mockUser = { id: "user-1" };
+
+    expectPassedThrough(await call("/api/whatsapp/send"));
+  });
+
+  it.each(WHATSAPP_ROUTES)("lets a Bearer request through to %s so the route can validate it", async (route) => {
+    mockUser = null;
+
+    expectPassedThrough(await call(route, "Bearer header.payload.signature"));
+  });
+
+  it.each([
+    ["no token", "Bearer"],
+    ["a trailing space only", "Bearer "],
+    ["a token with a space inside", "Bearer abc def"],
+    ["an oversized token", `Bearer ${"a".repeat(5000)}`],
+  ])("passes an unusable Bearer (%s) through too — the route, not the middleware, rejects it", async (_label, value) => {
+    mockUser = null;
+
+    expectPassedThrough(await call("/api/whatsapp/send", value));
+  });
+
+  it("treats every Bearer value alike: it makes no decision from the token's contents", async () => {
+    mockUser = null;
+    const forgedPayload = Buffer.from('{"sub":"someone","role":"service_role"}').toString("base64url");
+
+    const forged = await call("/api/whatsapp/send", `Bearer e30.${forgedPayload}.sig`);
+    const plain = await call("/api/whatsapp/send", "Bearer abc.def.ghi");
+
+    expectPassedThrough(forged);
+    expectPassedThrough(plain);
+  });
+
+  it.each([
+    ["Basic auth", "Basic dXNlcjpwYXNz"],
+    ["a bare token with no scheme", "header.payload.signature"],
+    ["an API key with no scheme", "wacrm_live_abc123"],
+  ])("does NOT count %s as authentication", async (_label, value) => {
+    mockUser = null;
+
+    const res = await call("/api/whatsapp/send", value);
+
+    expect(res.status).toBe(401);
+  });
+
+  it("keeps the Meta webhook reachable with no session and no token", async () => {
+    mockUser = null;
+
+    expectPassedThrough(await call("/api/whatsapp/webhook"));
+  });
+
+  it("a Bearer header does not unlock the dashboard pages", async () => {
+    mockUser = null;
+
+    const res = await call("/dashboard", "Bearer header.payload.signature");
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+
+  it("a Bearer header does not skip the invite-only signup redirect", async () => {
+    mockUser = null;
+
+    const res = await call("/signup", "Bearer header.payload.signature");
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+});
