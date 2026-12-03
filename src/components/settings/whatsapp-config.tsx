@@ -30,7 +30,12 @@ import {
   AccordionTrigger,
   AccordionContent,
 } from '@/components/ui/accordion';
-import type { WhatsAppConfig as WhatsAppConfigType } from '@/types';
+import {
+  WHATSAPP_CONFIG_SETTINGS_COLUMNS,
+  formValuesFromRow,
+  hasSavedVerifyToken,
+  type WhatsAppConfigSettingsRow,
+} from '@/lib/settings/whatsapp-config-row';
 
 const MASKED_TOKEN = '••••••••••••••••';
 
@@ -81,7 +86,7 @@ export function WhatsAppConfig() {
   const [testing, setTesting] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [showToken, setShowToken] = useState(false);
-  const [config, setConfig] = useState<WhatsAppConfigType | null>(null);
+  const [config, setConfig] = useState<WhatsAppConfigSettingsRow | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unknown');
   const [resetReason, setResetReason] = useState<ResetReason>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -149,41 +154,44 @@ export function WhatsAppConfig() {
       // account sees the same saved configuration. UNIQUE(account_id)
       // on the table guarantees the .maybeSingle() return type
       // remains accurate.
+      //
+      // Only explicit, non-secret columns (migration 063 makes the stored
+      // tokens unreadable to signed-in clients). Whether a verify token is
+      // saved comes from the generated `has_verify_token` boolean; the token
+      // itself is never fetched, and the access token is only ever masked.
       const { data, error } = await supabase
         .from('whatsapp_config')
-        .select('*')
+        .select(WHATSAPP_CONFIG_SETTINGS_COLUMNS)
         .eq('account_id', acctId)
-        .maybeSingle();
+        .maybeSingle<WhatsAppConfigSettingsRow>();
 
       if (error) {
         console.error('Failed to load config row:', error);
       }
 
+      const form = formValuesFromRow(data ?? null, MASKED_TOKEN);
       if (data) {
         setConfig(data);
-        setPhoneNumberId(data.phone_number_id || '');
-        setWabaId(data.waba_id || '');
-        setAccessToken(MASKED_TOKEN);
-        // Same treatment as the access token: the row carries the encrypted
-        // value, which is enough to know one exists. Show a mask instead of
-        // an empty box so nobody concludes the token was never saved.
-        setVerifyToken(data.verify_token ? MASKED_TOKEN : '');
+        setPhoneNumberId(form.phoneNumberId);
+        setWabaId(form.wabaId);
+        setAccessToken(form.accessToken);
+        // Show a mask instead of an empty box when a verify token is saved,
+        // so nobody concludes it was never set.
+        setVerifyToken(form.verifyToken);
         setVerifyEdited(false);
         setPin('');
         setTokenEdited(false);
-        // Undefined on a row read before migration 039 — treat that as
-        // on, matching the webhook's own default.
-        setMirrorMedia(data.mirror_inbound_media !== false);
+        setMirrorMedia(form.mirrorMedia);
       } else {
         setConfig(null);
-        setPhoneNumberId('');
-        setWabaId('');
-        setAccessToken('');
-        setVerifyToken('');
+        setPhoneNumberId(form.phoneNumberId);
+        setWabaId(form.wabaId);
+        setAccessToken(form.accessToken);
+        setVerifyToken(form.verifyToken);
         setPin('');
         setTokenEdited(false);
         setVerifyEdited(false);
-        setMirrorMedia(true);
+        setMirrorMedia(form.mirrorMedia);
       }
       // Clear any stale probe result when reloading the row.
       setRegistrationProbe(null);
@@ -820,7 +828,7 @@ export function WhatsAppConfig() {
                 className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
               />
               <p className="text-xs text-muted-foreground">
-                {config?.verify_token && !verifyEdited
+                {hasSavedVerifyToken(config) && !verifyEdited
                   ? t('webhookVerifyTokenSaved')
                   : t('webhookVerifyTokenHint')}
               </p>
