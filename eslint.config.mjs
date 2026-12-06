@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Vendored minified opus-recorder encoder worker (served statically).
     "public/opus/**",
+    // The Expo Android app has its own toolchain and ESLint config.
+    "mobile/**",
   ]),
 ]);
 
