@@ -137,3 +137,39 @@ describe('24-hour window (mirrors web session timer)', () => {
     assert.equal(latestTimestamp(null, undefined), null);
   });
 });
+
+// Regression: "TEST Priya Sharma". Her newest customer message is stored as
+// 2026-12-07 06:46:58 UTC, which the bubble shows as 12:16 PM in IST
+// (UTC+05:30). A 1:58 PM screenshot is inside the window only on the SAME day.
+describe('24-hour window regression (UTC storage, IST display)', () => {
+  const PRIYA_LAST_INBOUND = '2026-12-07T06:46:58.3374+00:00'; // as PostgREST returns timestamptz
+  const SAME_DAY_1358_IST = Date.parse('2026-12-07T13:58:00+05:30');
+  const NEXT_DAY_1358_IST = Date.parse('2026-12-08T13:58:00+05:30');
+
+  it('is open 1h41m after a message received the same day', () => {
+    const state = windowState(PRIYA_LAST_INBOUND, true, SAME_DAY_1358_IST);
+    assert.equal(state.kind, 'open');
+    assert.equal(state.kind === 'open' && formatWindowRemaining(state.msLeft), '22h left');
+  });
+
+  it('is closed 25h41m after a message received yesterday at the same clock time', () => {
+    assert.deepEqual(windowState(PRIYA_LAST_INBOUND, true, NEXT_DAY_1358_IST), { kind: 'closed', reason: 'expired' });
+  });
+
+  it('treats equivalent UTC and offset timestamps as the same instant (no timezone shift)', () => {
+    const utc = windowState('2026-12-07T06:46:58.337Z', true, SAME_DAY_1358_IST);
+    const ist = windowState('2026-12-07T12:16:58.337+05:30', true, SAME_DAY_1358_IST);
+    assert.deepEqual(utc, ist);
+  });
+
+  it('uses the newest customer message: a later inbound reopens the window', () => {
+    const newer = '2026-12-08T07:00:00+00:00'; // 12:30 PM IST on Dec 8
+    const latest = latestTimestamp(PRIYA_LAST_INBOUND, newer);
+    assert.equal(windowState(latest, true, NEXT_DAY_1358_IST).kind, 'open');
+  });
+
+  it('expects ISO milliseconds, not epoch seconds (a seconds value would read as 1970 and close)', () => {
+    const seconds = String(Math.floor(Date.parse(PRIYA_LAST_INBOUND) / 1000));
+    assert.equal(latestTimestamp(seconds), null); // ignored as invalid, never misread as "recent"
+  });
+});
